@@ -1,0 +1,7 @@
+/notebook/
+/export/
+.venv/
+.idea/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
