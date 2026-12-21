@@ -2,12 +2,17 @@
 
 import asyncio
 import time
+from math import cos, radians
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel, Field, TypeAdapter
 
 PUBLIC_URL = "https://nominatim.openstreetmap.org/search"
 ATTRIBUTION = "© OpenStreetMap contributors · https://www.openstreetmap.org/copyright"
+
+
+PlaceKind = Literal["waterbody", "city", "district", "forest", "park"]
 
 
 class Place(BaseModel):
@@ -18,12 +23,35 @@ class Place(BaseModel):
     type: str
     address: dict[str, str]
 
-    @property
-    def is_waterbody(self) -> bool:
+    addresstype: str = ""
+    boundingbox: tuple[float, float, float, float] | None = None
+
+    def matches(self, kind: PlaceKind) -> bool:
+        if kind == "city":
+            return ((self.category == "place" and self.type in {"city", "town"})
+                    or (self.category == "boundary" and self.type == "administrative"
+                        and self.addresstype in {"city", "town", "municipality"}))
+        if kind == "district":
+            return (self.category == "boundary" and self.type == "administrative"
+                    and self.addresstype in {"district", "state_district", "county"})
+        if kind in {"forest", "park"}:
+            return (self.category, self.type) in {
+                ("boundary", "national_park"), ("boundary", "protected_area"),
+                ("leisure", "nature_reserve"), ("leisure", "park"),
+                ("landuse", "forest"), ("natural", "wood"),
+            }
+
         return (self.category, self.type) in {
             ("natural", "water"), ("landuse", "reservoir"),
             ("water", "lake"), ("water", "reservoir"), ("water", "lagoon"),
         }
+
+    def exceeds_span(self) -> bool:
+        if not self.boundingbox:
+            return False
+        south, north, west, east = self.boundingbox
+        width = (east - west) * cos(radians(self.lat))
+        return max(north - south, width) * 111.32 > 150
 
 
 class Geocoder:

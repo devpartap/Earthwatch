@@ -1,18 +1,18 @@
 """Anonymous, request-scoped investigation preview."""
 
 import asyncio
+import json
 import logging
 import traceback
-from collections.abc import AsyncIterator
 from time import monotonic
 from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.sse import EventSourceResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from preflight import Location, Outcome, Scope, run_preflight
+from preflight import Rejection, run_preflight
 
 app = FastAPI(title="EarthWatch")
 app.add_middleware(
@@ -40,17 +40,35 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/v1/investigations", response_class=EventSourceResponse)
-async def investigate(inquiry: Inquiry) -> AsyncIterator[Scope | Location | Outcome]:
-    """Stream JSON in SSE data fields. The final outcome closes the preview."""
+@app.post("/api/v1/investigations", responses={
+    200: {"content": {"text/event-stream": {}}},
+    422: {"description": "Invalid question or unresolved target"},
+    429: {"description": "Local model quota exhausted"},
+    503: {"description": "Preview provider unavailable"},
+}, response_class=Response)
+async def investigate(inquiry: Inquiry) -> Response:
+    """Resolve the target before committing HTTP headers."""
     log = RequestLog(logging.getLogger("uvicorn.error.earthwatch"), {"request_id": uuid4().hex[:12]})
     started = monotonic()
     log.info("event=start")
     try:
-        async for event in run_preflight(inquiry.question, log):
-            if isinstance(event, Outcome):
-                log.info("event=%s elapsed_ms=%d", event.type, (monotonic() - started) * 1000)
-            yield event
+        result = await run_preflight(inquiry.question, log)
+        if isinstance(result, Rejection):
+            log.info("event=unsupported elapsed_ms=%d", (monotonic() - started) * 1000)
+            return JSONResponse(result.model_dump(), status_code=result.status)
+
+        scope, target = result
+        message = ("Sentinel-2 scenes found for each quarter at the map point. "
+                   "Boundary, full-area coverage and cloud-free pixels remain unverified.")
+        if scope.vegetation:
+            message += " Greenness alone cannot establish forest loss."
+        if target.attribution:
+            message += f" {target.attribution}"
+        end = json.dumps({"type": "preview_complete", "message": message})
+        frames = (scope.model_dump_json(), target.model_dump_json(), end)
+        body = "".join(f"data: {frame}\n\n" for frame in frames)
+        log.info("event=preview_complete elapsed_ms=%d", (monotonic() - started) * 1000)
+        return Response(body, media_type="text/event-stream", headers={"Cache-Control": "no-store"})
     except (asyncio.CancelledError, GeneratorExit):
         log.info("event=cancelled elapsed_ms=%d", (monotonic() - started) * 1000)
         raise
@@ -59,4 +77,7 @@ async def investigate(inquiry: Inquiry) -> AsyncIterator[Scope | Location | Outc
         frame = traceback.extract_tb(exc.__traceback__, limit=-1)[0]
         log.error("event=failed error=%s function=%s line=%d elapsed_ms=%d",
                   type(exc).__name__, frame.name, frame.lineno, (monotonic() - started) * 1000)
-        yield Outcome(type="unsupported", message="EarthWatch hit an unexpected error. Please try again.")
+        return JSONResponse(
+            Rejection(message="EarthWatch hit an unexpected error. Please try again.").model_dump(),
+            status_code=500,
+        )

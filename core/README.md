@@ -36,16 +36,19 @@ curl -N http://127.0.0.1:8000/api/v1/investigations \
   -d '{"question":"In what year after 2020 was Dal Lake the driest?"}'
 ```
 
-Send only a question (1–500 trimmed characters). Invalid bodies return HTTP 422. A valid body returns an SSE stream with one JSON object per data field. Use a streaming POST via fetch from Nuxt on localhost port 3000. Parse complete SSE frames across network chunks and dispatch on `type`.
+Send only a question (1–500 trimmed characters). Invalid bodies return HTTP 422. Only a resolved target returns HTTP 200 with an SSE stream with one JSON object per data field. Use a streaming POST via fetch from Nuxt on localhost port 3000. Parse complete SSE frames across network chunks and dispatch on `type`.
 
 | Type | Meaning |
 | --- | --- |
 | `scope_checked` | Proposed metric, inclusive first_year and last_year, and number of quarters |
 | `location_resolved` | Camera target with name, latitude and longitude in decimal degrees. Nominatim results also have `attribution` and `cached` |
 | `preview_complete` | Terminal message explaining the limits of this preview |
-| `unsupported` | Terminal explanation of a scope, location, date, configuration, quota or provider issue. No camera movement |
 
-The preview recognises annual minimum questions for a single lake or reservoir, including “When was Dal Lake at its smallest?” It defaults to after 2020 and ends at the last complete calendar year. At most six years fit the 24-quarter limit. No imagery or database calls occur.
+For a valid body that cannot start a preview, the response is JSON with `type: "unsupported"` and a user-facing `message`. HTTP 422 covers scope, date and location refusals, 429 indicates local quota exhaustion, 503 indicates configuration or provider failure and 500 indicates unexpected errors.
+
+Ask about visible water area or green vegetation cover in one lake, reservoir, city, district, forest or park. “Gir Forest water cover area” defaults to the last complete year. Minimum-year and change questions default to 2021 through the last complete year. Green cover is proposed as an NDVI proxy. Greenness alone cannot establish forest loss.
+
+Choose up to six consecutive complete calendar years (24 quarters). The [Earth Search Sentinel-2 L2A collection](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a) starts in June 2015, so the first eligible full year is 2016. Actual availability varies by place. The server sends the resolved point and dates to [Earth Search](src/catalogue.py) and checks scene timestamps for every requested quarter. A missing quarter returns 422. A failed or inconclusive search returns 503. Searches are limited to four pages of 1,000 records within six seconds. No image pixels are downloaded. The point check cannot establish clear views or coverage of the whole area.
 
 Each valid question within quota goes to a Gemini or Gemma text model via LangChain. Pydantic checks the response schema. Python checks the requested objective, years, country and named camera target. Missing credentials or exhausted fallback options stop the preview. Offline tests use a fake model.
 
@@ -53,7 +56,9 @@ Only `INDIA_ONLY=false` enables international camera targets. Try “When was La
 
 The stream has no replay or stored history.
 
-The Dal Lake camera point comes from the [joint committee report, section 8](https://www.greentribunal.gov.in/sites/default/files/news_updates/REPORT%20BY%20JOINT%20COMMITTEE%20IN%20OA%20NO.%20351-2019%20%28RAJA%20MUZAFFAR%20BHAT%20VS%20STATE%20OF%20JAMMU%20AND%20KASHMIR%20%26%20ORS%29.pdf#page=153). Bhatsa uses the observation centre in EarthWatch.py. The approximate Lake Tahoe point comes from the [ASTER Users Handbook, section 11.2](https://lpdaac.usgs.gov/documents/262/ASTER_User_Handbook_v2.pdf#page=45). These points do not define study boundaries.
+The Dal Lake camera point comes from the [joint committee report, section 8](https://www.greentribunal.gov.in/sites/default/files/news_updates/REPORT%20BY%20JOINT%20COMMITTEE%20IN%20OA%20NO.%20351-2019%20%28RAJA%20MUZAFFAR%20BHAT%20VS%20STATE%20OF%20JAMMU%20AND%20KASHMIR%20%26%20ORS%29.pdf#page=153). Surinsar and Mansar use the [National Wetland Atlas for Jammu and Kashmir](https://vedas.sac.gov.in/content/vcms/downloads/atlas/Wetlands/NWIA_Jammu_and_Kashmir_Atlas.pdf#page=146). Bhatsa uses the observation centre in EarthWatch.py. The approximate Lake Tahoe point comes from the [ASTER Users Handbook, section 11.2](https://lpdaac.usgs.gov/documents/262/ASTER_User_Handbook_v2.pdf#page=45). Gir Forest uses [GeoNames](https://www.geonames.org/1271183/gir-forest.html). These points do not define study boundaries.
+
+The preview screens map extents over 150 km when a bounding box is available. The [Indian Sundarban reserve forest](https://rsis.ramsar.org/ris/2370) exceeds the 2,500 km² budget. The full polygon, area and processing budget still need verification before imagery retrieval.
 
 ### Model routing
 
@@ -68,11 +73,11 @@ The [model pool](src/model_pool.py) uses this project's AI Studio quota snapshot
 
 The server reserves a request and estimates input tokens from UTF-8 bytes before each call. It replaces the estimate with reported input usage when available. It tracks a rolling minute and resets daily counters at midnight Pacific time. These process-local estimates reset on restart and cannot see other clients. [Google applies limits per project](https://ai.google.dev/gemini-api/docs/rate-limits). Quotas do not guarantee availability or zero charges. Use a free-tier project for the preview and enforce shared spending limits before public deployment.
 
-A question gets at most three distinct attempts within 30 seconds, each capped at 14 seconds. The SDK has retries disabled. Temporary failures put that model on cooldown for at least a minute. A missing model is skipped for an hour. A reported daily quota exhaustion skips the model for the rest of the quota day. Invalid credentials, bad requests and a valid unsupported intent end the request immediately.
+A question gets at most three distinct attempts within 28 seconds, each capped at 10 seconds. The SDK has retries disabled. Temporary failures put that model on cooldown for at least a minute. A missing model is skipped for an hour. A reported daily quota exhaustion skips the model for the rest of the quota day. Invalid credentials, bad requests and a valid unsupported intent end the request immediately.
 
 ### Nominatim searches
 
-Try “When was Chilika Lake driest?” The backend uses local camera points where available. Otherwise it sends the extracted lake or reservoir name and optional region to Nominatim on submission. Avoid personal or confidential data. India mode requests `countrycodes=in` and checks the returned country code. Multiple matching water bodies require a more specific question. Map coverage and feature tags can limit matches.
+Try “When was Chilika Lake driest?” The backend uses local camera points where available. Otherwise it sends the extracted place name and optional region to Nominatim on submission. Avoid personal or confidential data. India mode requests `countrycodes=in` and checks the returned country code. Multiple matching places require a more specific question. Map coverage and feature tags can limit matches.
 
 **Follow the [public Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/).** Use only for moderate, user-triggered traffic. The maximum is one request per second across the entire application. No autocomplete, scheduled searches or systematic queries. Display [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) alongside map results and indicate cache hits. Data is available under ODbL.
 

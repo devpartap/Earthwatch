@@ -119,6 +119,12 @@ export function usePreflight() {
         const status = response.status
         if (status >= 500) log.error('Server error', { status })
         else log.warn('Request rejected', { status })
+        const error = await response.json().catch(() => null)
+        if (signal.aborted) return
+        if (error?.type === 'unsupported' && typeof error.message === 'string') {
+          message.value = error.message
+          return
+        }
         message.value = status === 422
           ? 'Please enter a question of 1–500 characters.'
           : 'EarthWatch could not start the preview. Please try again.'

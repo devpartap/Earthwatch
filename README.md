@@ -1,6 +1,6 @@
 # EarthWatch
 
-EarthWatch explores changes in surface water using satellite imagery. The [Python prototype](core/EarthWatch.py) analyses one February 2024 Sentinel-2 observation near Bhatsa Reservoir in Maharashtra, India. The [Nuxt frontend](app/) features a rotating WebGL globe and a question box. The local FastAPI preview streams scope checks and camera coordinates for supported questions. The browser displays the proposed comparison, loads an interactive OpenStreetMap view from OpenFreeMap and zooms from the globe to the map target. The default Earth view displays a 2025 Sentinel-2 mosaic for context under the [EOX noncommercial imagery terms](app/README.md#destination-map). Satellite investigations through chat are [planned](plan/README.md).
+EarthWatch explores changes in surface water using satellite imagery. The [Python prototype](core/EarthWatch.py) analyses one February 2024 Sentinel-2 observation near Bhatsa Reservoir in Maharashtra, India. The [Nuxt frontend](app/) features a rotating WebGL globe and a question box. The FastAPI preview checks Sentinel-2 scene availability by quarter at a map point for water and green-cover questions about lakes, reservoirs, cities, districts, forests and parks. It returns a proposed analysis and coordinates. The browser displays the proposed comparison, loads an interactive OpenStreetMap view from OpenFreeMap and zooms from the globe to the map target. The default Earth view displays a 2025 Sentinel-2 mosaic for context under the [EOX noncommercial imagery terms](app/README.md#destination-map). Satellite investigations through chat are [planned](plan/README.md).
 
 ## Local development
 
@@ -28,7 +28,7 @@ uv sync --locked
 uv run uvicorn api:app --app-dir src --reload
 ```
 
-See [API docs](http://127.0.0.1:8000/docs). Set `GOOGLE_API_KEY` in `core/.env` before startup. The backend selects a Gemini or Gemma text model using local quota counters and can try up to three models per question. The preview defaults to `INDIA_ONLY=true`. Set it to `false` and restart to allow international camera targets. New lake names use [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) with a process-local cache and a one-request-per-second limit. Run one server process. See [preview limits](core/README.md#anonymous-fastapi-preview).
+See [API docs](http://127.0.0.1:8000/docs). Set `GOOGLE_API_KEY` in `core/.env` before startup. The backend selects a Gemini or Gemma text model using local quota counters and can try up to three models per question. The preview defaults to `INDIA_ONLY=true`. Set it to `false` and restart to allow international camera targets. Try “surinsar lake jammu water cover area” or “When was Dal Lake the driest?” Try “Delhi green cover since 2021” or “Gir Forest water cover area” for regional previews. Only resolved points with catalogue coverage in every requested quarter receive HTTP 200. New place names use [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) with a process-local cache and a one-request-per-second limit. Run one server process. See [preview limits](core/README.md#anonymous-fastapi-preview).
 
 ### [Nuxt frontend](app/README.md)
 

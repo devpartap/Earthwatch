@@ -23,9 +23,10 @@ def model(monkeypatch):
 
     parser = AsyncMock()
     parser.ainvoke.return_value = dict(raw=SimpleNamespace(usage_metadata=None), parsed=dict(
-        location="Dal Lake", region="", country="india", objective="minimum_annual_visible_water_area",
+        kind="waterbody", location="Dal Lake", region="", country="india", objective="minimum_annual_visible_water_area",
         first_year=2021, last_year=2025,
     ))
+    monkeypatch.setattr(preflight, "missing_quarters", AsyncMock(return_value=[]))
     monkeypatch.setattr(preflight, "date", FixedDate)
     monkeypatch.setattr(preflight, "API_KEY", "offline")
     monkeypatch.setattr(preflight, "build_parser", lambda name: parser)
@@ -37,9 +38,19 @@ def model(monkeypatch):
 
 def events(question):
     response = client.post(url, json={"question": question})
-    assert response.status_code == 200
+    if response.status_code != 200:
+        assert response.status_code in {422, 429, 500, 503}
+        assert response.json()["type"] == "unsupported"
+        return [response.json()]
     assert response.headers["content-type"].startswith("text/event-stream")
-    return [json.loads(line[5:]) for line in response.iter_lines() if line.startswith("data:")]
+    frames = [json.loads(line[5:]) for line in response.iter_lines() if line.startswith("data:")]
+    scope, location, end = frames
+    assert scope["type"] == "scope_checked"
+    assert location["type"] == "location_resolved"
+    assert -90 <= location["latitude"] <= 90
+    assert -180 <= location["longitude"] <= 180
+    assert end["type"] == "preview_complete"
+    return frames
 
 
 def test_health_and_nuxt_preflight():
@@ -88,11 +99,11 @@ def test_invalid_body(body, model):
     (dict(location="Lake Victoria", country="outside_india"), "only locations in India"),
     (dict(location="Wular Lake"), "confirm the location"),
     (dict(location="Bhatsa Reservoir"), "confirm the location"),
-    (dict(country="unknown"), "confirm the location"),
+    (dict(location=""), "confirm the location"),
     (dict(first_year=2019), "24 quarters"),
     (dict(first_year=2026), "24 quarters"),
-    (dict(last_year=2024), "ending in 2025"),
-    (dict(objective="multiple_places"), "one lake"),
+    (dict(last_year=2026), "24 quarters"),
+    (dict(objective="multiple_places"), "one place"),
     (dict(objective="ambiguous_place"), "city or state"),
     (dict(objective="water_level_or_volume"), "volume"),
     (dict(objective="cause_or_drought"), "drought"),
@@ -142,7 +153,7 @@ def test_provider_failure_is_private(model):
 
 def test_model_cannot_silently_drop_a_known_place():
     result, = events("When were Dal Lake and Bhatsa Reservoir driest?")
-    assert "one lake" in result["message"]
+    assert "one place" in result["message"]
 
 
 @pytest.fixture
@@ -193,6 +204,8 @@ def test_dynamic_location_and_cache(search, model):
     ([dict(lake, address={})], "couldn't find"),
     ([dict(lake, address={"country_code": "us"})], "only locations in India"),
     ([dict(lake, lon="181")], "unavailable"),
+    ([dict(lake, lat=None)], "unavailable"),
+    ([{k: v for k, v in lake.items() if k != "lon"}], "unavailable"),
 ])
 def test_bad_search_results(search, rows, reason):
     search.return_value = response(rows)
@@ -299,7 +312,7 @@ def test_cancelled_stream_propagates_cancellation(model, caplog):
     model.ainvoke.side_effect = asyncio.CancelledError()
     stream = api.investigate(api.Inquiry(question=question))
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(anext(stream))
+        asyncio.run(stream)
     assert "event=cancelled" in caplog.text
     assert "event=failed" not in caplog.text
 
@@ -384,3 +397,114 @@ def test_invalid_schema_retries_but_scope_rejection_does_not(model):
     refusal, = events("What caused drought at Dal Lake?")
     assert "drought" in refusal["message"]
     assert model.ainvoke.await_count == 2
+
+
+@pytest.mark.parametrize("question,name,region,first,last", [
+    ("surinsar lake jammu water cover area", "Surinsar Lake", "Jammu", 2025, 2025),
+    ("Mansar Lake water cover in 2022", "Mansar Lake", "", 2022, 2022),
+    ("Dal Lake Srinagar water cover in 2023", "Dal Lake", "Srinagar", 2023, 2023),
+    ("Bhatsa Reservoir water spread 2024", "Bhatsa Reservoir", "", 2024, 2024),
+    ("Surinsar Lake water extent 2021 to 2024", "Surinsar Lake", "", 2021, 2024),
+])
+def test_area_preview(model, question, name, region, first, last):
+    model.ainvoke.return_value["parsed"].update(
+        objective="visible_water_area", location=name, region=region, country="unknown",
+        first_year=first, last_year=last,
+    )
+    scope, target, _ = events(question)
+    assert target["name"].startswith(name + ",")
+    assert (scope["first_year"], scope["last_year"]) == (first, last)
+    assert scope["quarters"] == 4 * (last - first + 1)
+
+
+@pytest.mark.parametrize("rows,status", [
+    ([], 422),
+    ([lake, lake], 422),
+    ([dict(lake, lon=None)], 503),
+    ([dict(lake, lat="NaN")], 503),
+])
+def test_unresolved_target_never_returns_success(search, rows, status):
+    search.return_value = response(rows)
+    result = client.post(url, json={"question": question})
+    assert result.status_code == status
+    assert result.json()["type"] == "unsupported"
+
+
+@pytest.mark.parametrize("name,kind,category,feature,address_type", [
+    ("Bengaluru", "city", "boundary", "administrative", "city"),
+    ("Jammu", "city", "place", "city", "city"),
+    ("Mysuru District", "district", "boundary", "administrative", "state_district"),
+    ("Bandipur National Park", "park", "boundary", "national_park", "national_park"),
+    ("Bannerghatta Forest", "forest", "landuse", "forest", "forest"),
+])
+def test_green_cover(search, model, name, kind, category, feature, address_type):
+    model.ainvoke.return_value["parsed"].update(
+        kind=kind, objective="green_cover", location=name, first_year=2018, last_year=2019,
+    )
+    row = dict(lake, display_name=name, category=category, type=feature, addresstype=address_type)
+    search.return_value = response([row, lake, dict(row, category="tourism", type="hotel")])
+    scope, target, end = events(f"{name} green cover 2018 to 2019")
+    assert "NDVI" in scope["metric"]
+    assert target["name"] == name
+    assert "Greenness" in end["message"]
+    preflight.missing_quarters.assert_awaited_once_with(target["longitude"], target["latitude"], 2018, 2019)
+
+
+def test_oversized_park(search, model):
+    model.ainvoke.return_value["parsed"].update(kind="park", location="Example Park")
+    search.return_value = response([dict(lake, category="boundary", type="national_park",
+                                         boundingbox=[12, 14, 77, 78])])
+    refusal, = events("Example Park water cover")
+    assert "150 km" in refusal["message"]
+    preflight.missing_quarters.assert_not_awaited()
+
+
+@pytest.mark.parametrize("year", [2014, 2015, 2026, 2030])
+def test_outside_complete_satellite_years(search, model, year):
+    model.ainvoke.return_value["parsed"].update(first_year=year, last_year=year)
+    refusal, = events(f"Chilika Lake water area {year}")
+    assert "2016 through 2025" in refusal["message"]
+    search.assert_not_awaited()
+    preflight.missing_quarters.assert_not_awaited()
+
+
+def test_model_cannot_clip_dates():
+    refusal, = events("Dal Lake water area 2012 to 2025")
+    assert "Sentinel-2" in refusal["message"]
+    preflight.missing_quarters.assert_not_awaited()
+
+
+def test_missing_scene_refuses_preview():
+    preflight.missing_quarters.return_value = ["2021 Q2", "2024 Q4"]
+    result = client.post(url, json={"question": "When was Dal Lake driest?"})
+    assert result.status_code == 422
+    assert "2021 Q2, 2024 Q4" in result.json()["message"]
+
+
+def test_catalogue_unavailable():
+    preflight.missing_quarters.side_effect = TimeoutError("private")
+    result = client.post(url, json={"question": "When was Dal Lake driest?"})
+    assert result.status_code == 503
+    assert "Sentinel-2" in result.json()["message"]
+    assert "private" not in result.text
+
+
+def test_inferred_state_is_not_sent_to_geocoder(search, model):
+    model.ainvoke.return_value["parsed"].update(
+        location="Bengaluru", kind="city", region="Karnataka", objective="visible_water_area",
+        first_year=2024, last_year=2024,
+    )
+    search.return_value = response([dict(lake, display_name="Bengaluru", category="place", type="city")])
+    _, target, _ = events("How much surface water was there across Bengaluru in 2024?")
+    assert target["name"] == "Bengaluru"
+    assert search.await_args.kwargs["params"]["q"] == "bengaluru"
+
+
+def test_forest_budget_before_lookup(search, model):
+    model.ainvoke.return_value["parsed"].update(
+        location="Sundarbans", kind="forest", objective="green_cover",
+    )
+    refusal, = events("Indian Sundarbans forest cover change from 2021 to 2025")
+    assert "2,500 km²" in refusal["message"]
+    search.assert_not_awaited()
+    preflight.missing_quarters.assert_not_awaited()
