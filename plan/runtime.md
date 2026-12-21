@@ -17,7 +17,7 @@ Expose only typed, allowlisted tools. Keep arbitrary code, file paths, remote UR
 
 ## Current anonymous preview
 
-The async `POST /api/v1/investigations` route accepts a JSON question and streams SSE on the same connection. Concurrent requests each have their own stream. Keep blocking I/O and heavy computation off the API event loop. The [Python README](../core/README.md) documents the event payloads. Nuxt can use fetch with a streaming SSE parser, dispatch on the JSON type and move the camera on location_resolved. Abort the previous fetch on replacement or reset. No account, user ID, persisted question or shared event channel is needed. Disconnecting loses the stream. A fresh POST starts over.
+The async `POST /api/v1/investigations` route accepts a JSON question and streams SSE on the same connection. Concurrent requests each have their own stream. Keep blocking I/O and heavy computation off the API event loop. The [Python README](../core/README.md) documents the event payloads. The Nuxt [usePreflight composable](../app/app/composables/usePreflight.ts) streams the POST response with fetch and dispatches on the JSON type. The globe moves on `location_resolved`. Replacement, reset and unmount abort the active request. No account, user ID, persisted question or shared event channel is needed. Disconnecting loses the stream. A fresh POST starts over.
 
 Only the question pattern, curated target and quarter count are checked. Before any imagery work, require the full geometry and resource checks above. If work must survive disconnects, move to the job interface below with unguessable scoped access tokens, expiry and event replay. Keep tokens out of URLs and logs.
 

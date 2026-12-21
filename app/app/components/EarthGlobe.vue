@@ -1,30 +1,85 @@
 <script setup lang="ts">
 import { createRenderer } from './renderer'
 
-const props = defineProps<{ centered: boolean, composer: HTMLFormElement | null }>()
-const emit = defineEmits<{ ready: [] }>()
+const props = defineProps<{
+  centered: boolean
+  target?: { longitude: number, latitude: number, name: string }
+  composer: HTMLFormElement | null
+}>()
+const emit = defineEmits<{ ready: [], mapStatus: [status: string] }>()
+const mapState = ref<'loading' | 'ready' | 'failed'>('loading')
 const canvas = ref<HTMLCanvasElement>()
 const fallback = ref(false)
 const paused = ref(false)
 const pointers = new Map<number, [number, number]>()
 let longitude = 1.88, latitude = .33, zoom = 1
-let frame = 0, spin = 0, dirty = true, disposed = false
+let frame = 0, dirty = true, disposed = false
 let observer: ResizeObserver | undefined
 
+let fly: ((now: number) => void) | undefined
+const atTarget = ref(false)
+const diving = computed(() => atTarget.value && mapState.value === 'ready')
+
+function stopFlight() {
+  fly = undefined
+  atTarget.value = false
+}
+
 watch(() => props.centered, centered => {
-  spin = centered ? .72 : -.72
+  if (centered) return
+  paused.value = matchMedia('(prefers-reduced-motion: reduce)').matches
   zoom = 1
   dirty = true
 })
 
+watch(() => props.target, target => {
+  stopFlight()
+  mapState.value = 'loading'
+  emit('mapStatus', target ? 'Loading map…' : '')
+  if (target) paused.value = true
+})
+
+function mapLoaded(success: boolean) {
+  const target = props.target
+  if (!target) return
+  mapState.value = success ? 'ready' : 'failed'
+  emit('mapStatus', success ? '' : 'Detailed map unavailable. Showing the globe.')
+  if (fallback.value || atTarget.value) {
+    atTarget.value = true
+    return
+  }
+  paused.value = true
+  const start = performance.now()
+  const fromLon = longitude, fromLat = latitude, fromZoom = zoom
+  const radians = Math.PI / 180
+  const delta = target.longitude * radians - fromLon
+  // Take the shortest arc, even after several full turns.
+  const arc = Math.atan2(Math.sin(delta), Math.cos(delta))
+  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1200
+  fly = now => {
+    const t = duration ? Math.max(0, Math.min(1, (now - start) / duration)) : 1
+    const progress = t * t * (3 - 2 * t)
+    longitude = fromLon + arc * progress
+    latitude = fromLat + (target.latitude * radians - fromLat) * progress
+    zoom = fromZoom + (1.15 - fromZoom) * progress
+    if (t === 1) {
+      fly = undefined
+      atTarget.value = true
+    }
+  }
+}
+
+watch(paused, value => { if (!value) stopFlight() })
+
 function changeZoom(factor: number) {
+  fly = undefined
   zoom = Math.min(1.28, Math.max(.65, zoom * factor))
   dirty = true
 }
 function press(event: PointerEvent) {
   canvas.value!.setPointerCapture(event.pointerId)
   pointers.set(event.pointerId, [event.clientX, event.clientY])
-  spin = 0
+  stopFlight()
 }
 function move({ pointerId, clientX: x, clientY: y }: PointerEvent) {
   const previous = pointers.get(pointerId)
@@ -41,6 +96,14 @@ function move({ pointerId, clientX: x, clientY: y }: PointerEvent) {
   pointers.set(pointerId, [x,y])
   dirty = true
 }
+function usePoster(reason: string) {
+  logger.withTag('globe').warn(reason)
+  cancelAnimationFrame(frame)
+  observer?.disconnect()
+  fallback.value = true
+  if (mapState.value === 'ready') atTarget.value = true
+}
+
 onMounted(async () => {
   const element = canvas.value!
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -59,6 +122,10 @@ onMounted(async () => {
     observer.observe(document.body)
     let last = performance.now(), angle = 0
     function render(now: number) {
+      if (diving.value) {
+        frame = requestAnimationFrame(render)
+        return
+      }
       const dt = Math.min(.05, (now-last)/1000)
       last = now
       const globe = element.getBoundingClientRect()
@@ -66,12 +133,10 @@ onMounted(async () => {
       const direction = Math.atan2(globe.y+globe.height/2-chat.y-chat.height/2,
         chat.x+chat.width/2-globe.x-globe.width/2)
       const rotating = !paused.value && pointers.size === 0
-      if (rotating || dirty || spin || direction !== angle) {
+      if (rotating || dirty || fly || direction !== angle) {
         angle = direction
         if (rotating) longitude += dt*.017
-        const delta = reduced.matches || Math.abs(spin)<.001 ? spin : spin*(1-Math.exp(-3*dt))
-        longitude += delta
-        spin -= delta
+        fly?.(now)
         draw(longitude, latitude, zoom, angle)
         dirty = false
       }
@@ -79,9 +144,8 @@ onMounted(async () => {
     }
     render(last)
     await new Promise(requestAnimationFrame)
-  } catch (error) {
-    console.warn('Using Earth poster', error)
-    fallback.value = true
+  } catch {
+    usePoster('Renderer initialization failed, using Earth poster')
   }
   emit('ready')
 })
@@ -93,7 +157,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="globe">
+  <div class="globe" :class="{ diving }" :inert="diving">
     <img v-if="fallback" class="w-full" src="/poster.webp" alt="Earth from space">
     <canvas v-else ref="canvas" width="1000" height="1000"
       class="w-full touch-none cursor-grab active:cursor-grabbing rounded-full"
@@ -101,6 +165,11 @@ onUnmounted(() => {
       @keydown.space.prevent="paused = !paused" @keydown.enter.prevent="paused = !paused"
       @dblclick="paused = false" @wheel.prevent="changeZoom(Math.exp(-$event.deltaY*.001))"
       @pointerdown="press" @pointermove="move" @lostpointercapture="pointers.delete($event.pointerId)"
-      @webglcontextlost="fallback = true" />
+      @webglcontextlost="usePoster('WebGL context lost, using Earth poster')" />
+    <span v-if="atTarget && !fallback && mapState === 'failed'" aria-hidden="true"
+      class="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 size-3 rounded-full border-2 border-white shadow-[0_0_6px_black]" />
   </div>
+  <DestinationMap v-if="target && mapState !== 'failed'" :target="target"
+    :inert="!atTarget" :class="{ visible: atTarget }"
+    @ready="mapLoaded(true)" @failed="mapLoaded(false)" />
 </template>

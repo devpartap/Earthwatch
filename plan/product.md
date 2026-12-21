@@ -2,6 +2,10 @@
 
 [Plan index](README.md)
 
+## Current map preview
+
+The Nuxt preview uses a custom WebGL globe. When Python resolves a camera target, load the MapLibre destination view with OpenFreeMap tiles before starting the flight. Keep the globe available on map failure. Show the point and attribution without implying an approved boundary or a satellite observation.
+
 ## First investigation
 
 > In what year after 2020 was Dal Lake the driest?

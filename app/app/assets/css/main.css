@@ -114,3 +114,29 @@ h1 {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+.conversation {
+  max-height: 40dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 14px 20px;
+  border: 1px solid var(--color-base-300);
+  border-radius: 22px;
+  background: rgb(12 12 12 / 88%);
+  backdrop-filter: blur(16px);
+}
+.conversation p + p { margin-top: 5px; }
+.globe.diving {
+  pointer-events: none;
+  visibility: hidden;
+  animation: dive 1.55s cubic-bezier(.55,0,.4,1);
+}
+@keyframes dive {
+  from { visibility: visible; transform: scale(1); }
+  to { visibility: visible; transform: scale(8); }
+}
+main:has(.destination.visible) .brand {
+  background: rgb(12 12 12 / 90%);
+  padding: 12px 16px;
+  margin: -12px -16px;
+  border-radius: 99px;
+}

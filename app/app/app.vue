@@ -1,12 +1,20 @@
 <script setup lang="ts">
 const composer = useTemplateRef<HTMLFormElement>('composer')
 const question = ref('')
-const submitted = ref('')
+const { submitted, scope, target, message, pending, investigate, reset } = usePreflight()
+const tooLong = computed(() => Array.from(question.value.trim()).length > 500)
+const reply = computed(() => {
+  const credit = target.value?.attribution
+  return credit && message.value.endsWith(credit)
+    ? message.value.slice(0, -credit.length).trimEnd()
+    : message.value
+})
+const mapStatus = ref('')
 const loading = ref(true)
 const examples = [
   'When was Dal Lake at its smallest?',
-  'How has Bhatsa Reservoir changed?',
-  'Show me Dal Lake after the monsoon',
+  'When was Bhatsa Reservoir the driest?',
+  'When was Chilika Lake the driest?',
 ]
 const index = ref(0)
 const focused = ref(false)
@@ -24,22 +32,33 @@ function ready() {
 onUnmounted(() => clearInterval(timer))
 
 function submit() {
-  if (!question.value.trim()) return
-  submitted.value = question.value.trim()
+  const text = question.value.trim()
+  if (!text || tooLong.value) return
+  investigate(text)
   question.value = ''
 }
 </script>
 
 <template>
-  <main class="relative overflow-clip isolate" :class="{ active: submitted }" @keydown.esc="submitted = ''">
+  <main class="relative overflow-clip isolate" :class="{ active: submitted }" @keydown.esc="reset">
     <div class="stars absolute inset-0 pointer-events-none" aria-hidden="true" />
-    <EarthGlobe :composer="composer" :centered="!!submitted" @ready="ready" />
+    <EarthGlobe :composer="composer" :centered="!!submitted" :target="target" @ready="ready" @map-status="mapStatus = $event" />
     <header class="absolute">
-      <button class="btn btn-ghost brand" aria-label="EarthWatch home" @click="submitted = ''">EarthWatch</button>
+      <button class="btn btn-ghost brand" aria-label="EarthWatch home" @click="reset">EarthWatch</button>
     </header>
     <h1 class="absolute">Explore Earth<br>by satellite.</h1>
     <section class="composer absolute">
-      <p v-if="submitted" class="absolute bottom-full w-full text-center mb-5 truncate" role="status">{{ submitted }}</p>
+      <div v-if="submitted" class="conversation absolute bottom-full w-full mb-3 text-sm" role="log" aria-label="Preview">
+        <p class="truncate text-neutral" :title="submitted">{{ submitted }}</p>
+        <p v-if="scope">Proposed comparison · {{ scope.metric }} · {{ scope.first_year }}–{{ scope.last_year }} ({{ scope.quarters }} quarters)</p>
+        <template v-if="target">
+          <p class="font-semibold">{{ target.name }} <span v-if="target.cached" class="font-normal">· Cached coordinates</span></p>
+          <p v-if="target.attribution" class="text-xs text-neutral">{{ target.attribution }}</p>
+          <p v-if="mapStatus" class="text-xs">{{ mapStatus }}</p>
+        </template>
+        <p v-if="reply">{{ reply }}</p>
+        <p v-else-if="pending" class="motion-safe:animate-pulse">{{ scope ? 'Checking map target…' : 'Understanding your question…' }}</p>
+      </div>
       <form ref="composer" class="input flex w-full items-center" @submit.prevent="submit">
         <svg class="shrink-0" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
           <path d="M10 3Q11 12 19 13Q11 14 10 23Q9 14 1 13Q9 12 10 3Z" />
@@ -47,7 +66,7 @@ function submit() {
         </svg>
         <div class="relative flex-1 min-w-0">
           <span v-if="!question" :key="index" class="example absolute inset-0 truncate pointer-events-none" aria-hidden="true">{{ focused || submitted ? 'Ask EarthWatch…' : examples[index] }}</span>
-          <input v-model="question" type="text" class="w-full" aria-label="Ask EarthWatch" autocomplete="off" @focus="focused = true" @blur="focused = false">
+          <input v-model="question" :aria-invalid="tooLong" type="text" class="w-full" aria-label="Ask EarthWatch" autocomplete="off" @focus="focused = true" @blur="focused = false">
         </div>
         <button class="btn btn-circle btn-primary" aria-label="Enter chat">
           <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -55,6 +74,7 @@ function submit() {
           </svg>
         </button>
       </form>
+      <p v-if="tooLong" role="alert" class="absolute w-full text-center text-sm mt-1">Please shorten your question to 500 characters.</p>
     </section>
     <Transition name="fade">
       <div v-if="loading" class="boot fixed inset-0 grid place-content-center justify-items-center gap-6" role="status">

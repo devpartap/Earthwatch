@@ -1,6 +1,6 @@
 # EarthWatch
 
-EarthWatch explores changes in surface water using satellite imagery. The [Python prototype](core/EarthWatch.py) analyses one February 2024 Sentinel-2 observation near Bhatsa Reservoir in Maharashtra, India. The [Nuxt frontend](app/) features a rotating WebGL globe and a question box. The local FastAPI preview streams scope checks and camera coordinates for supported questions. Browser integration and satellite investigations are [planned](plan/README.md).
+EarthWatch explores changes in surface water using satellite imagery. The [Python prototype](core/EarthWatch.py) analyses one February 2024 Sentinel-2 observation near Bhatsa Reservoir in Maharashtra, India. The [Nuxt frontend](app/) features a rotating WebGL globe and a question box. The local FastAPI preview streams scope checks and camera coordinates for supported questions. The browser displays the proposed comparison, loads an interactive OpenStreetMap view from OpenFreeMap and zooms from the globe to the map target. Satellite investigations through chat are [planned](plan/README.md).
 
 ## Local development
 
@@ -36,6 +36,6 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open [localhost:3000](http://localhost:3000). The frontend runs independently of Python. Questions stay in the browser. See the [frontend README](app/README.md) for controls and imagery credits.
+Open [localhost:3000](http://localhost:3000). Start the FastAPI preview above to ask questions. The browser connects to `http://127.0.0.1:8000` by default. Override `NUXT_PUBLIC_API_BASE` in `app/.env` and restart Nuxt to change it. See the [frontend README](app/README.md) for controls and imagery credits.
 
 Contains modified Copernicus Sentinel data (2024).

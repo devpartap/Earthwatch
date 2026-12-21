@@ -2,7 +2,7 @@
 
 The current [prototype](../core/EarthWatch.py) estimates candidate water inside a 10 × 10 km window near Bhatsa Reservoir from one Sentinel-2 observation. Its window covers only part of the reservoir. Use it as a regression case while building the Dal Lake investigation.
 
-The [FastAPI preflight preview](runtime.md#current-anonymous-preview) checks supported questions and streams a globe target for Dal Lake or Bhatsa Reservoir. Each request runs independently. Browser integration and imagery analysis remain separate milestones.
+The [FastAPI preflight preview](runtime.md#current-anonymous-preview) checks supported questions and streams a globe target for Dal Lake or Bhatsa Reservoir. Each request runs independently. Nuxt streams the preview into chat and centers the WebGL globe on resolved targets. Imagery analysis remains a separate milestone.
 
 ## Topics
 
