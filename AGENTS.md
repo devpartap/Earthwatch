@@ -23,9 +23,9 @@ Never skip to a later step while an earlier one still has an answer pending.
 
 ## Working in this repository
 
-- Read the [plan index](plan/README.md) and the relevant topic before editing. Inspect current code first. The plan describes intended work. The existing prototype is a single Bhatsa observation in `core/EarthWatch.py`.
-- Use the repository root and relative paths. Keep Python 3.12 and uv. Run uv commands with `--project core` from the root. Run npm commands inside `app/`. Commit dependency metadata and lockfile changes together.
-- Keep scientific calculations in Python. LangGraph controls execution, LangChain connects Gemini to typed tools, and FastAPI serves Nuxt. Add dependencies when the corresponding work starts.
+- Read the [plan index](plan/README.md) and the relevant topic before editing. Inspect current code first. The plan describes intended work.
+- Keep one Git repository. Follow [app instructions](app/AGENTS.md) for Nuxt and [core instructions](core/AGENTS.md) for Python. Run each project's commands in its own directory.
+- Keep scientific calculations in Python. FastAPI will serve Nuxt. Coordinate API changes across both projects and update the [runtime plan](plan/runtime.md) when the contract changes.
 - Enforce geography, compute and spending limits in the backend. Aim for ₹0/month. Keep credentials out of the browser, logs and Git. Keep offline tests independent of paid services.
 - Trace every reported measurement to evidence. Disclose missing coverage, cached results and uncertainty. Never infer water volume, drought or cause from visible water area alone.
 - Test the affected path and record what was actually verified. Update the relevant plan files when decisions change. Keep the root README accurate for the working software, including setup, provenance and measured results.

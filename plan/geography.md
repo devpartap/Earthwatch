@@ -1,0 +1,32 @@
+# Geography and computation budgets
+
+[Plan index](README.md)
+
+## Resolve the study area
+
+1. Resolve the name and country. Offer candidates for ambiguous names. A point locates a place but cannot define its extent.
+2. Prefer a reviewed GeoJSON polygon in `regions/`. Otherwise look for a suitable waterbody, protected-area or administrative polygon from a documented source such as HydroLAKES or OpenStreetMap. Record source, licence, date and geometry version. If the outline is unreliable, let the user draw or select a smaller area.
+3. Validate coordinates, geometry, complexity and containment in the supported India region on the server. Flag cross-border features for a narrower selection. Label any partial extent explicitly.
+4. Store the original feature and study polygon separately. For lakes, prefer a reviewed historical inundation envelope. As a fallback, try a 20% increase in area using a metric buffer in a suitable projection. Inspect for neighbouring water bodies and missed shorelines. Keep the same approved footprint across dates. Respect user-drawn boundaries.
+5. Generate a grid over the study area. Keep intersecting cells, query the catalogue for matching scenes, group reads by asset and request only required raster windows. Mask pixels outside the polygon. Use bounding boxes for retrieval only.
+
+A forest stretching 1,000 km can cross many scenes even if narrow. Reject excessive span before constructing a huge grid. Offer a park, district or user-drawn section. For Karnataka-wide queries, offer a smaller area and explain what the result would cover.
+
+## Budget before retrieval
+
+Start with these experimental limits. Calibrate them using [benchmarks](verification.md).
+
+| Constraint | Initial limit |
+| --- | ---: |
+| Study area | 2,500 km² |
+| Maximum span | 150 km |
+| Sample periods | 24 |
+| Remote reads per investigation | 500 MB |
+| Active execution including retries | 180 seconds |
+| Agent tool calls | 12 |
+| Retries per failed operation | 2 |
+| Concurrent investigations across workers | 2 |
+
+Estimate intersecting tiles, source windows, bands, dates, candidate scenes, pixel work, transfer and time. Bound catalogue pagination and check the estimate again after discovery. Deduct reusable measurements. Track real bytes, elapsed time and attempts during execution. Stop scheduling work at the limit and enforce timeouts on reads.
+
+Start at 10 m for small lakes. Benchmark 20 m for medium regions and 50–100 m for large features only when scientifically useful. Coarser output may still require full source reads. Offer a reduced scope, shorter interval or coarser resolution before changing the requested analysis. Never silently sample a subset and report it as the full region.

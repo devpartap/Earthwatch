@@ -1,0 +1,21 @@
+# Product and interface
+
+[Plan index](README.md)
+
+## First investigation
+
+> In what year after 2020 was Dal Lake the driest?
+
+1. Open a full-screen, slowly rotating CesiumJS globe with a bottom chat box and a few supported Indian examples. Build in Nuxt and TypeScript. Load the globe on the client, support pausing rotation and respect reduced motion.
+2. Stop rotation on interaction. Fly to Dal Lake in Srinagar once resolved. Highlight the lake and the fixed study boundary. Let the user correct the selection.
+3. Explain that the proposed comparison uses average visible open-water area across comparable quarters. Ask if the user means a different measure when this would change the investigation. Show the exact years being compared.
+4. Stream actual milestones and counts, including cached observations, rejected dates and retries. Offer cancellation. Aim for a first cached comparison within 60 seconds and 1–3 minutes for a new bounded investigation.
+5. Present the supported conclusion first, including uncertainty or missing evidence. Show a quarterly ECharts timeline, annual summaries, before/after imagery, a change overlay, scale and legend. Selecting a point synchronises the map and evidence panel.
+6. Let visitors inspect scene IDs, acquisition dates, masks, valid coverage, methods, attribution and rejection reasons. Provide shareable links for published examples. Keep private conversation history out of public links.
+7. Handle “Which part changed most?” using the same region and dates. Show loss and gain over the common usable footprint. Ask which dates to compare if the selection is ambiguous.
+
+## Scope
+
+Keep the globe global and configure the analysis area for India. Support only validated capabilities. Offer smaller nearby regions for oversized requests, map selection for unresolved boundaries and supported Indian examples for out-of-scope locations. Explain when a question needs unavailable data such as water levels or rainfall.
+
+Keep chat and evidence usable on mobile and by keyboard. Provide a text and table view if the globe fails. Distinguish loading, missing imagery, insufficient evidence, cancellation and provider failure.

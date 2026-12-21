@@ -211,7 +211,7 @@ for ax, data, title, cmap in zip(axes[1:], [ndvi, ndwi], ["NDVI · vegetation", 
 for ax in axes:
     ax.set_axis_off()
 root = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
-if root.name in {"core", "notebook"}:
+if root.name == "notebook":
     root = root.parent
 image_dir = root / "export" / "images"
 image_dir.mkdir(parents=True, exist_ok=True)
