@@ -13,7 +13,7 @@ Target ₹0/month for development and stay within free allowances for the showca
 | Local files, then private object storage if needed | Compressed previews, masks, overlays and published evidence manifests |
 | Temporary worker storage | Raw raster windows and disposable intermediates |
 
-Start with one local Python worker and PostgreSQL job records. Claim work atomically and recover expired claims. Avoid Redis and continuous database polling while idle. Keep large arrays out of LangGraph checkpoints. Expire abandoned conversations and temporary assets while retaining evidence referenced by published examples.
+The anonymous map preview has no persistent state. For long-running or resumable investigations, start with one local Python worker and a PostgreSQL queue. Persist [job stage and status](runtime.md#when-to-introduce-jobs) alongside ordered events for replay. Claim work atomically and recover expired claims. Avoid Redis and continuous database polling while idle. Keep large arrays out of LangGraph checkpoints. Expire abandoned conversations and temporary assets while retaining evidence referenced by published examples.
 
 ## Reuse and recovery
 

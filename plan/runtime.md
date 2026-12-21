@@ -2,27 +2,46 @@
 
 [Plan index](README.md)
 
-Use FastAPI and Pydantic in `core/`, shared Python analysis functions and a Nuxt client in `app/`. Use LangGraph for explicit state transitions and LangChain for Gemini integration. Start with Gemini Flash-Lite and three responsibilities in one graph.
+Use FastAPI and Pydantic in `core/`, shared Python analysis functions and a Nuxt client in `app/`. Keep modules directly under `core/src/`. [api.py](../core/src/api.py) handles async HTTP and SSE. [preflight.py](../core/src/preflight.py) checks the question and resolves the camera target. Add `planning.py`, `execution.py` and `reporting.py` as those stages are implemented. Introduce subdirectories only when a module becomes difficult to maintain.
 
-## Investigation lifecycle
+When orchestration is needed, use LangGraph for state transitions and LangChain for Gemini Flash-Lite integration.
 
-1. **Conversation.** Extract the place, interval, metric and objective. Ask the smallest question that resolves a material ambiguity. Save the thread and pause with a LangGraph interrupt. Resume from the answer without redoing completed work. Explain inaccessible data and unsupported capabilities.
+## Planned investigation lifecycle
+
+1. **Preflight.** Extract the place, interval, metric and objective. Check supported capabilities and sample limits. Emit `location_resolved` once the target is clear. The camera point alone cannot authorise imagery retrieval. Ask the smallest question that resolves a material ambiguity. Save the thread and pause with a LangGraph interrupt. Resume from the answer without redoing completed work. Explain inaccessible data and unsupported capabilities.
 2. **Planning.** Produce a typed selection of supported tools and arguments. Python validates the plan, resolves the polygon, checks cached evidence and enforces [budgets](geography.md). Route excessive requests back to the user with feasible alternatives.
 3. **Execution.** A Python worker retrieves and processes approved observations. Emit progress from completed operations. Persist per-observation checkpoints. Check cancellation and the remaining deadline before each operation. Time waiting for clarification does not consume compute time.
 4. **Reporting.** Give Gemini compact verified measurements and evidence IDs. Compute rankings, differences and percentages in Python. Validate cited IDs and numbers against the results. Fall back to a deterministic table and limitations if generation or verification fails.
 
 Expose only typed, allowlisted tools. Keep arbitrary code, file paths, remote URLs and credentials out of model control. Revalidate follow-ups when parameters change. Reuse evidence when the question changes but inputs stay the same.
 
-## Proposed HTTP interface
+## Current anonymous preview
+
+The async `POST /api/v1/investigations` route accepts a JSON question and streams SSE on the same connection. Concurrent requests each have their own stream. Keep blocking I/O and heavy computation off the API event loop. The [Python README](../core/README.md) documents the event payloads. Nuxt can use fetch with a streaming SSE parser, dispatch on the JSON type and move the camera on location_resolved. Abort the previous fetch on replacement or reset. No account, user ID, persisted question or shared event channel is needed. Disconnecting loses the stream. A fresh POST starts over.
+
+Only the question pattern, curated target and quarter count are checked. Before any imagery work, require the full geometry and resource checks above. If work must survive disconnects, move to the job interface below with unguessable scoped access tokens, expiry and event replay. Keep tokens out of URLs and logs.
+
+## When to introduce jobs
+
+Add `jobs.py` and `db.py` when work becomes long-running or needs to resume after a disconnect. Use one [PostgreSQL job](storage.md) per investigation. Keep two independent fields on that job.
+
+- `stage` identifies the current or last stage — `preflight`, `planning`, `execution` or `reporting`.
+- `status` records whether the job is `queued`, `running`, `awaiting_input`, `completed`, `partial`, `unsupported`, `cancelled` or `failed`.
+
+For example, a clarification leaves the job in `preflight` with status `awaiting_input`. Resume the same job when the answer arrives. Queue excess work and enforce the [active investigation limit](geography.md) across workers.
+
+## Proposed durable HTTP interface
+
+These proposed routes use a new API version. Creation returns HTTP 202 with the job ID and state. The client subscribes to events separately.
 
 | Method and path | Purpose |
 | --- | --- |
-| POST /api/v1/investigations | Submit a question and optional map selection, return an ID and state |
-| POST /api/v1/investigations/{id}/answers | Resume a pending clarification |
-| GET /api/v1/investigations/{id}/events | Stream progress and terminal states over SSE |
-| GET /api/v1/investigations/{id} | Restore current state, report and evidence after reconnect |
-| POST /api/v1/investigations/{id}/cancel | Stop further work and retain verified results |
-| GET /api/v1/assets/{id} | Serve authorised evidence by opaque ID |
+| POST /api/v2/investigations | Submit a question and optional map selection, return an ID and state |
+| POST /api/v2/investigations/{id}/answers | Resume a pending clarification |
+| GET /api/v2/investigations/{id}/events | Stream progress and terminal states over SSE |
+| GET /api/v2/investigations/{id} | Restore current state, report and evidence after reconnect |
+| POST /api/v2/investigations/{id}/cancel | Stop further work and retain verified results |
+| GET /api/v2/assets/{id} | Serve authorised evidence by opaque ID |
 | GET /healthz | Check service health |
 
-Keep frontend types aligned with OpenAPI. Scope private records to the requesting session. Make retries idempotent. Distinguish queued, awaiting clarification, running, complete, partial, unsupported, cancelled and failed states. On timeout, return verified partial evidence and identify skipped work. Never invent progress or imply a cached observation was downloaded live.
+Keep frontend types aligned with OpenAPI. Scope private records to the requesting session. Make retries idempotent. On timeout, return verified partial evidence and identify skipped work. Never invent progress or imply a cached observation was downloaded live.

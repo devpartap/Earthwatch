@@ -1,6 +1,6 @@
 # EarthWatch
 
-EarthWatch explores changes in surface water using satellite imagery. The [Python prototype](core/EarthWatch.py) analyses one February 2024 Sentinel-2 observation near Bhatsa Reservoir in Maharashtra, India. The [Nuxt frontend](app/) features a rotating WebGL globe and a question box. The API and interactive investigation are [planned](plan/README.md).
+EarthWatch explores changes in surface water using satellite imagery. The [Python prototype](core/EarthWatch.py) analyses one February 2024 Sentinel-2 observation near Bhatsa Reservoir in Maharashtra, India. The [Nuxt frontend](app/) features a rotating WebGL globe and a question box. The local FastAPI preview streams scope checks and camera coordinates for supported questions. Browser integration and satellite investigations are [planned](plan/README.md).
 
 ## Local development
 
@@ -17,6 +17,16 @@ uv run EarthWatch.py
 ```
 
 The script downloads imagery through Earth Search and writes `core/export/images/bhatsa.png`. The water estimate applies only to a 10 × 10 km window covering part of the reservoir.
+
+### [FastAPI preview](core/README.md)
+
+```sh
+cd core
+uv sync --locked
+uv run uvicorn api:app --app-dir src --reload
+```
+
+See [API docs](http://127.0.0.1:8000/docs). The preview runs without credentials or a database.
 
 ### [Nuxt frontend](app/README.md)
 
