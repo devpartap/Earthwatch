@@ -1,6 +1,6 @@
 # EarthWatch
 
-EarthWatch explores changes in surface water using satellite imagery. The [Python prototype](core/EarthWatch.py) analyses one February 2024 Sentinel-2 observation near Bhatsa Reservoir in Maharashtra, India. The [Nuxt frontend](app/) currently shows the starter page. The API and interactive investigation are [planned](plan/README.md).
+EarthWatch explores changes in surface water using satellite imagery. The [Python prototype](core/EarthWatch.py) analyses one February 2024 Sentinel-2 observation near Bhatsa Reservoir in Maharashtra, India. The [Nuxt frontend](app/) features a rotating WebGL globe and a question box. The API and interactive investigation are [planned](plan/README.md).
 
 ## Local development
 
@@ -26,6 +26,6 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open [localhost:3000](http://localhost:3000). The starter runs independently of Python.
+Open [localhost:3000](http://localhost:3000). The frontend runs independently of Python. Questions stay in the browser. See the [frontend README](app/README.md) for controls and imagery credits.
 
 Contains modified Copernicus Sentinel data (2024).

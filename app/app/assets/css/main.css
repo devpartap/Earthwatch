@@ -1,0 +1,116 @@
+@import "tailwindcss";
+@import "@fontsource/bruno-ace-sc/latin-400.css";
+@import "@fontsource-variable/inter/index.css";
+@plugin "daisyui" { themes: false; }
+@plugin "daisyui/theme" {
+  name: "space";
+  default: true;
+  color-scheme: dark;
+  --color-base-100: #000;
+  --color-base-200: #121212;
+  --color-base-300: #444;
+  --color-base-content: #fafafa;
+  --color-primary: #fff;
+  --color-primary-content: #000;
+  --color-neutral: #aaa;
+  --color-neutral-content: #080808;
+}
+@theme {
+  --font-sans: "Inter Variable", sans-serif;
+  --font-display: "Bruno Ace SC", sans-serif;
+}
+
+main {
+  --edge: 6vw;
+  --ease: cubic-bezier(.65,0,.22,1);
+  height: 100dvh;
+  min-height: 320px;
+  background: var(--color-base-100);
+}
+.stars {
+  background-image:
+    radial-gradient(.8px at 20% 70%, currentColor, transparent),
+    radial-gradient(1px at 75% 22%, currentColor, transparent),
+    radial-gradient(.6px at 60% 23%, currentColor, transparent),
+    radial-gradient(1.2px at 30% 85%, currentColor, transparent);
+  background-size: 167px 153px, 271px 313px, 97px 111px, 419px 227px;
+  opacity: .38;
+}
+header { top: 5.5%; left: var(--edge); }
+.brand {
+  font: 400 clamp(18px,1.55vw,28px)/1 var(--font-display);
+  letter-spacing: .035em;
+  padding: 0;
+  height: auto;
+  background: none;
+  border: none;
+}
+.globe {
+  position: absolute;
+  width: min(64vw, 112dvh);
+  aspect-ratio: 1;
+  left: 76%;
+  top: 50%;
+  translate: -50% -50%;
+  transition: left 1.4s var(--ease), top 1.4s var(--ease), width 1.4s var(--ease);
+}
+h1 {
+  left: var(--edge);
+  bottom: 48%;
+  font: 400 min(4.15vw,9dvh)/1.13 var(--font-display);
+  letter-spacing: -.045em;
+  transition: opacity .45s, translate .6s;
+}
+.composer {
+  width: min(40vw, 640px);
+  left: var(--edge);
+  bottom: 48%;
+  translate: 0 calc(100% + 5dvh);
+  transition: all 1.3s var(--ease);
+}
+.composer .input {
+  height: clamp(58px,5vw,80px);
+  padding: 8px 9px 8px 21px;
+  gap: 15px;
+  background: color-mix(in srgb, var(--color-base-200) 90%, transparent);
+  border: 1px solid var(--color-base-300);
+  border-radius: 99px;
+  font-size: clamp(14px,1.15vw,18px);
+  line-height: 1.5;
+  backdrop-filter: blur(16px);
+}
+.input:focus-within { outline: 1px solid var(--color-neutral); }
+.example { color: var(--color-neutral); animation: reveal .5s ease-out; }
+.input .btn { width: auto; height: 100%; aspect-ratio: 1; }
+.active h1 { opacity: 0; translate: 0 -20px; pointer-events: none; }
+.active .globe { left: 50%; top: 42%; width: min(88vw,85dvh); }
+.active .composer { left: 50%; bottom: 6%; translate: -50% 0; width: min(90vw,660px); }
+.boot { background: var(--color-base-100); }
+.orbit {
+  width: 64px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid var(--color-base-300);
+  border-top-color: var(--color-primary);
+  box-shadow: inset 4px 4px 10px -7px var(--color-primary);
+}
+.fade-leave-active { transition: opacity .6s; }
+.fade-leave-to { opacity: 0; }
+@keyframes reveal { from { opacity: 0; translate: 0 4px; } }
+@media (max-aspect-ratio: 1/1), (max-width: 700px) and (orientation: portrait) {
+  header { top: 4%; }
+  .globe { left: 51%; top: 30%; width: min(125vw,76dvh); }
+  h1 { bottom: 21%; font-size: min(8.1vw, 5.4dvh); }
+  .composer { bottom: 8%; translate: 0; width: 88vw; }
+  .composer .input { padding-left: 15px; gap: 10px; font-size: 16px; }
+  .example { font-size: 14px; line-height: 24px; }
+  .active .globe { top: 33%; width: min(124vw,74dvh); }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .composer { width: 46vw; }
+  .composer .input { height: 48px; padding: 5px 6px 5px 12px; gap: 8px; }
+  .active .globe { top: 36%; width: 71dvh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
