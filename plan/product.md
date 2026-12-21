@@ -18,6 +18,20 @@ The Nuxt preview uses a custom WebGL globe. When Python resolves a camera target
 6. Let visitors inspect scene IDs, acquisition dates, masks, valid coverage, methods, attribution and rejection reasons. Provide shareable links for published examples. Keep private conversation history out of public links.
 7. Handle “Which part changed most?” using the same region and dates. Show loss and gain over the common usable footprint. Ask which dates to compare if the selection is ambiguous.
 
+## Follow-up investigations
+
+After the first water ranking, let visitors explore the same evidence through progressively validated questions.
+
+| Question | Result |
+| --- | --- |
+| Where was water seen most often? | Frequency map with valid observation counts |
+| How many km² changed between two summers? | Gain, loss, net change and percentage change |
+| What was the ratio of water to green cover? | Both areas, their ratio and unclassified area |
+| Where did open water give way to visible vegetation? | Transition overlay and paired imagery for checking floating gardens |
+| How much land within 500 m of a lake became built-up? | Validated land-cover changes in a fixed buffer |
+
+Let chat refine the boundary, buffer, dates, season, sampling interval, baseline, grouping and units. Show the active choices. Offer RGB, index and change views. Keep experimental threshold comparisons separate from published results. Check support and budget again before rerunning.
+
 ## Scope
 
 Keep the globe global and configure the analysis area for India. Support only validated capabilities. Offer smaller nearby regions for oversized requests, map selection for unresolved boundaries and supported Indian examples for out-of-scope locations. Explain when a question needs unavailable data such as water levels or rainfall.

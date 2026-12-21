@@ -16,7 +16,9 @@ uv sync --locked
 uv run EarthWatch.py
 ```
 
-The script downloads imagery through Earth Search and writes `core/export/images/bhatsa.png`. The water estimate applies only to a 10 × 10 km window covering part of the reservoir.
+The script downloads imagery through Earth Search and writes `core/export/images/bhatsa.png`. For scene `S2A_43QCB_20240206_0_L2A` on 6 February 2024, the provisional NDWI > 0 mask identified 16.58 km² of candidate water with 97.15% usable coverage in a 10 × 10 km window covering part of the reservoir.
+
+Run `uv run EarthWatch.py --mndwi` from `core/` to add a 20 m B11 water index preview in `core/export/images/bhatsa-mndwi.png`. The experimental layer does not affect the NDWI estimate.
 
 ### [FastAPI preview](core/README.md)
 
@@ -26,7 +28,7 @@ uv sync --locked
 uv run uvicorn api:app --app-dir src --reload
 ```
 
-See [API docs](http://127.0.0.1:8000/docs). The preview runs without credentials or a database.
+See [API docs](http://127.0.0.1:8000/docs). Set `GOOGLE_API_KEY` in `core/.env` before startup. The backend selects a Gemini or Gemma text model using local quota counters and can try up to three models per question. The preview defaults to `INDIA_ONLY=true`. Set it to `false` and restart to allow international camera targets. New lake names use [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) with a process-local cache and a one-request-per-second limit. Run one server process. See [preview limits](core/README.md#anonymous-fastapi-preview).
 
 ### [Nuxt frontend](app/README.md)
 

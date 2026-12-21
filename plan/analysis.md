@@ -19,4 +19,28 @@ For “after 2020”, start in 2021. For the initial demo compare 2021–2025, t
 4. Calculate area from the projected pixel transform. Report usable coverage alongside visible open-water area. Compare on common valid pixels and reject inadequate overlap. Record gain and loss separately. Inspect floating vegetation and gardens at Dal Lake before attributing a change to loss of open water.
 5. Save a measurement ID, scene IDs and dates, source links and attribution, polygon version, grid, mask rules, thresholds, processing version, coverage, units, preview and mask references. Link summaries to their input measurements and rejected dates.
 
-Keep water level, volume, drought and causal claims outside this capability. Benchmark alternative masks only if the baseline fails reviewed examples. For later vegetation work, validate NDVI against comparable seasons before making any forest-change claim.
+## Reusable measurements
+
+Compute these in Python over a fixed study boundary. Record the grid, usable area and denominator alongside each result.
+
+- **Extent and share.** Sum projected cell areas in km² or hectares. Divide class area by usable area for percentage cover. Report missing area separately.
+- **Change.** On the common valid footprint, report gross gain, gross loss and net change (gain minus loss). Divide net change by initial area for relative change. Distinguish percentage change from percentage points of cover.
+- **Frequency and seasonality.** Divide water detections per cell by valid observations and show the count. Compare like seasons across years. Sparse quarterly samples cannot prove year-round water. Report shoreline movement only where displacement exceeds mapping uncertainty.
+- **Green cover.** Compute NDVI as `(NIR - red) / (NIR + red)` from B08 and B04. Validate a green-cover threshold on seasonally matched imagery. Greenness alone cannot identify forests, crop types or plant health.
+- **Ratios and transitions.** Use mutually exclusive classes on shared valid cells. Flag ambiguous pixels separately. Divide open-water area by green area for the water-to-vegetation ratio. Withhold ratios and relative changes with zero denominators. Intersect earlier water with later green cover to map the transition. Show its area and share of earlier water. Vegetation can obscure water underneath.
+- **Local comparisons.** Reuse the same operations inside reviewed sectors or buffers. Keep thresholds, resolution and seasonal selection consistent across locations and years.
+
+## Optional B11 analysis
+
+Request Sentinel-2 B11 (SWIR1, Earth Search `swir16`) only for a selected method that uses it. Budget its native 20 m reads and record it in the evidence. Average valid 10 m reflectance over aligned 2 × 2 blocks before computing the index. Require complete blocks and valid B11. Compare methods on a common 20 m footprint.
+
+| Index | Formula | Intended use |
+| --- | --- | --- |
+| MNDWI | `(green - SWIR1) / (green + SWIR1)` | Compare water masks near built surfaces with NDWI |
+| NDBI | `(SWIR1 - NIR) / (SWIR1 + NIR)` | Candidate built surfaces |
+| BSI | `((SWIR1 + red) - (NIR + blue)) / ((SWIR1 + red) + (NIR + blue))` | Exposed ground that may resemble built surfaces |
+| NDMI | `(NIR - SWIR1) / (NIR + SWIR1)` | Relative vegetation moisture on vegetated pixels |
+
+Keep NDWI as the first ranking method. Require held-out evidence before changing methods. Validate built-up and exposed ground against independent labels across seasons before reporting urban growth. Compare with [Dynamic World](https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_DYNAMICWORLD_V1) as a candidate classifier if needed. Neither an index cutoff nor a second model provides ground truth.
+
+Defer depth and soil quality. Keep water level, volume, drought and causal claims outside this capability.

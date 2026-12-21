@@ -8,6 +8,7 @@
 import ctypes
 import json
 import logging
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from time import perf_counter
@@ -18,6 +19,8 @@ import rasterio as rio
 from rasterio.warp import transform, transform_bounds
 from rasterio.windows import Window
 import requests
+
+from src.indices import mndwi_20m, normalized_difference
 
 log = logging.getLogger("earthwatch")
 log.handlers.clear()
@@ -30,6 +33,9 @@ log.setLevel(logging.INFO)
 DATE_RANGE = "2024-02-01T00:00:00Z/2024-02-29T23:59:59Z"
 MAX_CLOUD = 10  # exclusive, percent of the entire tile
 BANDS = ("blue", "green", "red", "nir", "scl")
+WITH_MNDWI = "--mndwi" in sys.argv
+if WITH_MNDWI:
+    BANDS += ("swir16",)
 CENTER = (73.431, 19.548)  # longitude, latitude
 SIZE = 1000  # 10 m pixels per side
 WATER_THRESHOLD = 0.0
@@ -135,14 +141,14 @@ def fetch(key):
                  GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", GDAL_HTTP_MAX_RETRY="2",
                  GDAL_HTTP_TIMEOUT="45", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif"):
         with rio.open(asset["href"]) as src:
-            step = 20 if key == "scl" else 10
+            step = 20 if key in ("scl", "swir16") else 10
             row, col = src.index(left, top)
             n = SIZE * 10 // step
             if (src.crs != crs or src.res != (step, step) or
                     src.xy(row, col, offset="ul") != (left, top) or
                     min(row, col) < 0 or row+n > src.height or col+n > src.width):
                 raise ValueError(f"Misaligned or incomplete window for {key}")
-            a = src.read(1, window=Window(col, row, n, n), out_shape=(SIZE, SIZE),
+            a = src.read(1, window=Window(col, row, n, n), out_shape=(n, n) if key == "swir16" else (SIZE, SIZE),
                          resampling=rio.enums.Resampling.nearest)
     log.info("%s fetched in %.2fs", key, perf_counter()-t)
     if key == "scl":
@@ -161,7 +167,7 @@ def fetch(key):
 if get_stats:
     before = downloaded_bytes()
 with ThreadPoolExecutor(max_workers=5) as pool:
-    blue, green, red, nir, scl = pool.map(fetch, BANDS)
+    blue, green, red, nir, scl, *extra = pool.map(fetch, BANDS)
 if get_stats:
     after = downloaded_bytes()
     sizes = {key: after[key] - before[key] for key in BANDS}
@@ -177,36 +183,36 @@ log.info("Total fetch %.2fs", perf_counter()-start)
 # Report area only in the observed window. No temporal inference.
 
 # %%
-def index(a, b):
-    denominator = a + b
-    return np.divide(a-b, denominator, out=np.full_like(a, np.nan),
-                     where=valid & (denominator > 0))
-
-
 valid = (scl >= 4) & (scl <= 6)
 for band in (red, green, blue, nir):
     valid &= np.isfinite(band)
-ndvi = index(nir, red)
-ndwi = index(green, nir)
-for name, values in [("NDVI", ndvi), ("NDWI", ndwi)]:
+ndvi = normalized_difference(nir, red, valid)
+ndwi = normalized_difference(green, nir, valid)
+layers = [("NDVI", ndvi, "vegetation", "RdYlGn"), ("NDWI", ndwi, "water", "BrBG")]
+if WITH_MNDWI:
+    layers.append(("MNDWI", mndwi_20m(green, extra[0], valid), "experimental 20 m", "BrBG"))
+for name, values, _, _ in layers:
     sample = values[np.isfinite(values)]
-    assert sample.size and sample.min() >= -1 and sample.max() <= 1
+    if not sample.size:
+        print(f"{name} | no usable pixels")
+        continue
+    assert sample.min() >= -1 and sample.max() <= 1
     print(f"{name} | usable {sample.size/values.size:.2%} | mean {sample.mean():.3f} | "
           f"5th–95th percentile {np.percentile(sample, [5,95]).round(3)}")
 water = ndwi > WATER_THRESHOLD
-print(f"Candidate water in window {water.sum()*0.0001:.2f} km²")
+if np.isfinite(ndwi).any():
+    print(f"Candidate water in window (NDWI) {water.sum()*0.0001:.2f} km²")
 
 # %%
 # Stretch only the displayed RGB. Leave the raw view visible for mask checks.
 rgb = np.clip(np.stack((red, green, blue), axis=-1)*4, 0, 1)**0.7
-fig, axes = plt.subplots(1, 3, figsize=(14, 5), layout="constrained")
+fig, axes = plt.subplots(1, len(layers) + 1, figsize=(18 if WITH_MNDWI else 14, 5), layout="constrained")
 fig.suptitle(f"Bhatsa Reservoir  /  {props['datetime'][:10]}  /  10 km × 10 km", fontsize=16)
 axes[0].imshow(np.nan_to_num(rgb))
 axes[0].set_title("True colour")
-for ax, data, title, cmap in zip(axes[1:], [ndvi, ndwi], ["NDVI · vegetation", "NDWI · water"],
-                                 ["RdYlGn", "BrBG"]):
+for ax, (name, data, label, cmap) in zip(axes[1:], layers):
     im = ax.imshow(data, cmap=plt.get_cmap(cmap).with_extremes(bad="lightgray"), vmin=-1, vmax=1)
-    ax.set_title(title)
+    ax.set_title(f"{name} · {label}")
     fig.colorbar(im, ax=ax, orientation="horizontal", shrink=.85, pad=.03)
 for ax in axes:
     ax.set_axis_off()
@@ -215,6 +221,6 @@ if root.name == "notebook":
     root = root.parent
 image_dir = root / "export" / "images"
 image_dir.mkdir(parents=True, exist_ok=True)
-fig.savefig(image_dir / "bhatsa.png", dpi=150)
+fig.savefig(image_dir / ("bhatsa-mndwi.png" if WITH_MNDWI else "bhatsa.png"), dpi=150)
 plt.show()
 
