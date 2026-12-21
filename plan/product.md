@@ -4,7 +4,7 @@
 
 ## Current map preview
 
-The Nuxt preview uses a custom WebGL globe. When Python resolves a camera target, load the MapLibre destination view with OpenFreeMap tiles before starting the flight. Keep the globe available on map failure. Show the point and attribution without implying an approved boundary or a satellite observation.
+The Nuxt preview uses a custom WebGL globe. When Python resolves a camera target, load the MapLibre destination view with OpenFreeMap tiles before starting the flight. Keep the globe available on map failure. Show the point and attribution without implying an approved boundary. Keep the default Earth view separate from investigation evidence. Label its EOX Sentinel-2 mosaic with the source year, independent of the proposed comparison.
 
 ## First investigation
 
