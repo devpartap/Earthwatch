@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import type { MapTarget, Region } from '../composables/usePreflight'
 import { createRenderer } from './renderer'
 
 const props = defineProps<{
+  region?: Region
   centered: boolean
-  target?: { longitude: number, latitude: number, name: string }
+  target?: MapTarget
   composer: HTMLFormElement | null
 }>()
 const emit = defineEmits<{ ready: [], mapStatus: [status: string] }>()
@@ -36,19 +38,12 @@ watch(() => props.target, target => {
   stopFlight()
   mapState.value = 'loading'
   emit('mapStatus', target ? 'Loading map…' : '')
-  if (target) paused.value = true
-})
-
-function mapLoaded(success: boolean) {
-  const target = props.target
   if (!target) return
-  mapState.value = success ? 'ready' : 'failed'
-  emit('mapStatus', success ? '' : 'Detailed map unavailable. Showing the globe.')
-  if (fallback.value || atTarget.value) {
+  paused.value = true
+  if (fallback.value) {
     atTarget.value = true
     return
   }
-  paused.value = true
   const start = performance.now()
   const fromLon = longitude, fromLat = latitude, fromZoom = zoom
   const radians = Math.PI / 180
@@ -62,11 +57,22 @@ function mapLoaded(success: boolean) {
     longitude = fromLon + arc * progress
     latitude = fromLat + (target.latitude * radians - fromLat) * progress
     zoom = fromZoom + (1.15 - fromZoom) * progress
+    // Keep approaching the target on slow style requests until the map takes over.
+    if (t === 1 && duration) {
+      zoom += .13 * (1 - Math.exp(-(now - start - duration) / 1800))
+      if (mapState.value === 'loading') return
+    }
     if (t === 1) {
       fly = undefined
       atTarget.value = true
     }
   }
+})
+
+function mapLoaded(success: boolean) {
+  if (!props.target) return
+  mapState.value = success ? 'ready' : 'failed'
+  if (!success) emit('mapStatus', 'Detailed map unavailable. Showing the globe.')
 }
 
 watch(paused, value => { if (!value) stopFlight() })
@@ -101,7 +107,7 @@ function usePoster(reason: string) {
   cancelAnimationFrame(frame)
   observer?.disconnect()
   fallback.value = true
-  if (mapState.value === 'ready') atTarget.value = true
+  if (props.target) atTarget.value = true
 }
 
 onMounted(async () => {
@@ -157,7 +163,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="globe" :class="{ diving }" :inert="diving">
+  <div class="globe" :class="{ diving }" :inert="!!target && mapState !== 'failed'">
     <img v-if="fallback" class="w-full" src="/poster.webp" alt="Earth from space">
     <canvas v-else ref="canvas" width="1000" height="1000"
       class="w-full touch-none cursor-grab active:cursor-grabbing rounded-full"
@@ -170,6 +176,6 @@ onUnmounted(() => {
       class="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 size-3 rounded-full border-2 border-white shadow-[0_0_6px_black]" />
   </div>
   <DestinationMap v-if="target && mapState !== 'failed'" :target="target"
-    :inert="!atTarget" :class="{ visible: atTarget }"
-    @ready="mapLoaded(true)" @failed="mapLoaded(false)" />
+    :region="region" :active="diving" :inert="!diving" :class="{ visible: diving }"
+    @ready="mapLoaded(true)" @landed="emit('mapStatus', '')" @failed="mapLoaded(false)" />
 </template>

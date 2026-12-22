@@ -1,10 +1,23 @@
 <script setup lang="ts">
+import type { MapTarget, Region } from '../composables/usePreflight'
 import type { Map as LibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
-const props = defineProps<{ target: { latitude: number, longitude: number, name: string } }>()
-const emit = defineEmits<{ ready: [], failed: [] }>()
+const props = defineProps<{ active: boolean, region?: Region, target: MapTarget }>()
+const emit = defineEmits<{ ready: [], landed: [], failed: [] }>()
 const container = useTemplateRef('container')
+const destination = useTemplateRef('destination')
+const landed = ref(false)
+
+// Draw the outline after the map fades in. Reduced motion has no animation to await.
+watch(() => props.active, async active => {
+  if (!active || !destination.value) return
+  await Promise.allSettled(destination.value.getAnimations().map(animation => animation.finished))
+  if (disposed || !props.active) return
+  landed.value = true
+  emit('landed')
+}, { flush: 'post' })
+
 let map: LibreMap | undefined
 let mapTimeout: ReturnType<typeof setTimeout>
 let imageryTimeout: ReturnType<typeof setTimeout>
@@ -12,6 +25,27 @@ let disposed = false
 let ready = false
 const view = ref<'map' | 'loading' | 'earth' | 'unavailable'>('map')
 const earthSelected = computed(() => view.value === 'earth' || view.value === 'loading')
+
+// Keep the existing chat offset and reserve room for the editor and controls.
+function frameRegion() {
+  if (!map || !props.region) return
+  const { west, south, east, north } = props.region.bounds
+  const { clientWidth: w, clientHeight: h } = map.getContainer()
+  const landscape = h <= 520 && w > h
+  const margin = Math.min(90, w * .14)
+  const panelSpace = w < 560 && props.region.requires_resize ? 396 : 354
+  map.fitBounds([[west, south], [east, north]], {
+    padding: {
+      top: Math.min(h * .28, w <= 440 ? 168 : 110),
+      bottom: landscape ? 0 : Math.max(0, Math.min(h * .61, panelSpace) - map.getPadding().bottom),
+      left: margin, right: landscape ? w * .52 : margin,
+    },
+    linear: true,
+    duration: props.active ? 700 : 0,
+  })
+}
+
+watch(() => props.region, frameRegion)
 
 function showMap() {
   clearTimeout(imageryTimeout)
@@ -43,7 +77,7 @@ function showEarth() {
     const labels = map.getStyle().layers.find(layer => layer.id.startsWith('label_'))
     map.addLayer({
       id: 'earth', type: 'raster', source: 'earth',
-      paint: { 'raster-opacity': ready ? 0 : 1, 'raster-fade-duration': 0 },
+      paint: { 'raster-fade-duration': matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 },
     }, labels?.id)
   } catch {
     imageryUnavailable()
@@ -70,23 +104,37 @@ onMounted(async () => {
       zoom: Math.min(11.3, 11.1 + Math.log2(Math.min(element.clientWidth / 390, element.clientHeight / 700))),
       attributionControl: { compact: false },
       fadeDuration: 0,
+      dragRotate: false,
+      pitchWithRotate: false,
+      maxPitch: 0,
+      renderWorldCopies: false,
     })
+    map.touchZoomRotate.disableRotation()
+    map.keyboard.disableRotation()
     function frameTarget() {
       map?.setPadding({ bottom: Math.round(element.clientHeight * .24) })
     }
     frameTarget()
+    frameRegion()
     map.on('resize', frameTarget)
     map.addControl(new NavigationControl({ showCompass: false }), 'top-right')
     const point = document.createElement('div')
     point.className = 'destination-point'
     point.setAttribute('aria-label', name)
     new Marker({ element: point }).setLngLat([longitude, latitude]).addTo(map)
-    // Load both basemaps together so the first flight lands on imagery.
-    map.once('style.load', showEarth)
-    map.on('idle', () => {
-      if (view.value !== 'loading' || !map) return
+    // Hand off on the first styled frame, independent of tile completion and SSE.
+    map.once('style.load', () => {
+      showEarth()
+      map?.once('render', () => {
+        if (disposed) return
+        clearTimeout(mapTimeout)
+        ready = true
+        emit('ready')
+      })
+    })
+    map.on('sourcedata', event => {
+      if (event.sourceId !== 'earth' || !event.isSourceLoaded || view.value !== 'loading') return
       clearTimeout(imageryTimeout)
-      if (ready) map.setPaintProperty('earth', 'raster-opacity', 1)
       view.value = 'earth'
     })
     map.on('error', event => {
@@ -95,13 +143,6 @@ onMounted(async () => {
       else logger.withTag('map').warn('Map resource unavailable')
     })
     map.on('webglcontextlost', fail)
-    // "load" can precede the last tile or label. Wait for the settled viewport.
-    map.once('idle', () => {
-      if (disposed) return
-      clearTimeout(mapTimeout)
-      ready = true
-      emit('ready')
-    })
   } catch {
     fail()
   }
@@ -116,8 +157,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="destination">
+  <div ref="destination" class="destination">
     <div ref="container" class="size-full" :aria-label="target.name" />
+    <RegionBox v-if="landed && region && map" :map="map" :region="region" :target="target" @reset="frameRegion" />
     <div class="map-switch">
       <div class="flex" role="group" aria-label="Map view">
         <button :aria-pressed="!earthSelected" @click="showMap">Map</button>
@@ -184,15 +226,39 @@ onBeforeUnmount(() => {
 .map-switch button:focus-visible { outline: 2px solid #38bdf8; }
 .map-switch p { font-size: 12px; padding: 4px 10px; }
 @media (max-width: 440px) {
-  .map-switch { top: 82px; right: 10px; }
+  .map-switch { top: 70px; right: 10px; }
 }
 .destination-point {
+  pointer-events: none;
   width: 16px;
   height: 16px;
   background: #0369a1;
   border: 3px solid white;
   border-radius: 50%;
   box-shadow: 0 1px 6px #0008, 0 0 0 7px #0369a133;
+}
+/* Start the ripples when the globe-to-map zoom ends. */
+@media (prefers-reduced-motion: no-preference) {
+  .awaiting-region .destination.visible .destination-point::before,
+  .awaiting-region .destination.visible .destination-point::after {
+    content: '';
+    position: absolute;
+    inset: -42px;
+    border-radius: 50%;
+    border: 2px solid #bae6fd;
+    background: #38bdf81a;
+    box-shadow: 0 0 12px #0369a199;
+    opacity: 0;
+    animation: region-ripple 2s ease-out 1.55s infinite;
+  }
+  .awaiting-region .destination.visible .destination-point::after {
+    animation-delay: 2.55s;
+  }
+}
+@keyframes region-ripple {
+  from { transform: scale(.18); opacity: 0; }
+  15% { opacity: 1; }
+  to { transform: scale(1); opacity: 0; }
 }
 .destination .maplibregl-ctrl-attrib {
   font-size: clamp(9px, 2.6vw, 12px);

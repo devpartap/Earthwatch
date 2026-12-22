@@ -30,3 +30,4 @@ Never skip to a later step while an earlier one still has an answer pending.
 - Enforce geography, compute and spending limits in the backend. Aim for ₹0/month. Keep credentials out of the browser, logs and Git. Keep offline tests independent of paid services.
 - Trace every reported measurement to evidence. Disclose missing coverage, cached results and uncertainty. Never infer water volume, drought or cause from visible water area alone.
 - Test the affected path and record what was actually verified. Update the relevant plan files when decisions change. Keep the root README accurate for the working software, including setup, provenance and measured results.
+- Known limitation for the square selection milestone. A confirmed square may contain nearby rivers, ponds or other lakes and may miss parts of the named feature. Defer feature masking for now. Describe measurements as covering the selected square until a separate feature boundary is verified.

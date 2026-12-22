@@ -1,7 +1,7 @@
 <script setup lang="ts">
 const composer = useTemplateRef<HTMLFormElement>('composer')
 const question = ref('')
-const { submitted, scope, target, message, pending, investigate, reset } = usePreflight()
+const { submitted, scope, target, region, message, pending, investigate, reset } = usePreflight()
 const tooLong = computed(() => Array.from(question.value.trim()).length > 500)
 const reply = computed(() => {
   const credit = target.value?.attribution
@@ -40,24 +40,27 @@ function submit() {
 </script>
 
 <template>
-  <main class="relative overflow-clip isolate" :class="{ active: submitted }" @keydown.esc="reset">
+  <main class="relative overflow-clip isolate" :class="{ active: submitted, 'awaiting-region': pending && target && !region }" @keydown.esc="reset">
     <div class="stars absolute inset-0 pointer-events-none" aria-hidden="true" />
-    <EarthGlobe :composer="composer" :centered="!!submitted" :target="target" @ready="ready" @map-status="mapStatus = $event" />
+    <EarthGlobe :composer="composer" :centered="!!submitted" :target="target" :region="region" @ready="ready" @map-status="mapStatus = $event" />
     <header class="absolute">
       <button class="btn btn-ghost brand" aria-label="EarthWatch home" @click="reset">EarthWatch</button>
     </header>
     <h1 class="absolute">Explore Earth<br>by satellite.</h1>
     <section class="composer absolute">
-      <div v-if="submitted" class="conversation absolute bottom-full w-full mb-3 text-sm" role="log" aria-label="Preview">
-        <p class="truncate text-neutral" :title="submitted">{{ submitted }}</p>
-        <p v-if="scope">Proposed analysis · {{ scope.metric }} · {{ scope.first_year }}<template v-if="scope.last_year !== scope.first_year">–{{ scope.last_year }}</template> ({{ scope.quarters }} quarters)</p>
-        <template v-if="target">
-          <p class="font-semibold">{{ target.name }} <span v-if="target.cached" class="font-normal">· Cached coordinates</span></p>
-          <p v-if="target.attribution" class="text-xs text-neutral">{{ target.attribution }}</p>
-          <p v-if="mapStatus" class="text-xs">{{ mapStatus }}</p>
-        </template>
-        <p v-if="reply">{{ reply }}</p>
-        <p v-else-if="pending" class="motion-safe:animate-pulse">Checking location and satellite coverage…</p>
+      <div class="preview-stack absolute bottom-full w-full mb-3 flex flex-col gap-2 max-h-[75dvh]">
+        <div v-if="submitted" class="conversation text-sm" role="log" aria-label="Preview">
+          <p class="truncate text-neutral" :title="submitted">{{ submitted }}</p>
+          <p v-if="scope">Proposed analysis · {{ scope.metric }} · {{ scope.first_year }}<template v-if="scope.last_year !== scope.first_year">–{{ scope.last_year }}</template> ({{ scope.quarters }} quarters)</p>
+          <template v-if="target">
+            <p class="font-semibold">{{ target.name }} <span v-if="target.cached" class="font-normal">· Cached coordinates</span></p>
+            <p v-if="target.attribution" class="text-xs text-neutral">{{ target.attribution }}</p>
+            <p v-if="mapStatus" class="text-xs">{{ mapStatus }}</p>
+          </template>
+          <p v-if="reply">{{ reply }}</p>
+          <p v-else-if="pending && target && !region && !mapStatus" class="text-sky-200">Finding the area to analyze…</p>
+          <p v-else-if="pending && !target" class="motion-safe:animate-pulse">Checking location and satellite coverage…</p>
+        </div>
       </div>
       <form ref="composer" class="input flex w-full items-center" @submit.prevent="submit">
         <svg class="shrink-0" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">

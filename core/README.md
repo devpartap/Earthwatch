@@ -36,13 +36,23 @@ curl -N http://127.0.0.1:8000/api/v1/investigations \
   -d '{"question":"In what year after 2020 was Dal Lake the driest?"}'
 ```
 
-Send only a question (1–500 trimmed characters). Invalid bodies return HTTP 422. Only a resolved target returns HTTP 200 with an SSE stream with one JSON object per data field. Use a streaming POST via fetch from Nuxt on localhost port 3000. Parse complete SSE frames across network chunks and dispatch on `type`.
+Send a question (1–500 trimmed characters) and optionally `"include_region": true`. Invalid bodies return HTTP 422. Only a resolved target returns HTTP 200 with an SSE stream with one JSON object per data field. Use a streaming POST via fetch from Nuxt on localhost port 3000. Parse complete SSE frames across network chunks and dispatch on `type`.
 
 | Type | Meaning |
 | --- | --- |
 | `scope_checked` | Proposed metric, inclusive first_year and last_year, and number of quarters |
 | `location_resolved` | Camera target with name, latitude and longitude in decimal degrees. Nominatim results also have `attribution` and `cached` |
+| `region_suggested` | Only when requested. Editable square with centre, edge length and bounds |
 | `preview_complete` | Terminal message explaining the limits of this preview |
+
+Example SSE frame for a manual starting square, rounded for display. Each frame ends with a blank line.
+
+```text
+data: {"type":"region_suggested","latitude":34.09722,"longitude":74.86278,"side_meters":10000,"bounds":{"south":34.05214,"north":34.14230,"west":74.80860,"east":74.91696},"source":"fallback","requires_resize":false}
+
+```
+
+Start the flight on `location_resolved`. For new places reuse the search bounds. For registry targets the server allows six seconds for a Nominatim lookup after sending the location. A unique matching extent containing the camera point yields `source: "nominatim"` with `attribution` and `cached`. Centre the square on the bounds and pad the longer dimension by 10% at each end using local WGS84 metres per degree. Coordinates are decimal degrees. Map extents may be approximate. Missing or unsuitable bounds yield a 10 km fallback centred on the camera point. Above 100 km per side, `requires_resize` is true. The suggestion does not verify geography, coverage or compute limits. Confirmation and imagery processing are pending.
 
 For a valid body that cannot start a preview, the response is JSON with `type: "unsupported"` and a user-facing `message`. HTTP 422 covers scope, date and location refusals, 429 indicates local quota exhaustion, 503 indicates configuration or provider failure and 500 indicates unexpected errors.
 
@@ -58,7 +68,7 @@ The stream has no replay or stored history.
 
 The Dal Lake camera point comes from the [joint committee report, section 8](https://www.greentribunal.gov.in/sites/default/files/news_updates/REPORT%20BY%20JOINT%20COMMITTEE%20IN%20OA%20NO.%20351-2019%20%28RAJA%20MUZAFFAR%20BHAT%20VS%20STATE%20OF%20JAMMU%20AND%20KASHMIR%20%26%20ORS%29.pdf#page=153). Surinsar and Mansar use the [National Wetland Atlas for Jammu and Kashmir](https://vedas.sac.gov.in/content/vcms/downloads/atlas/Wetlands/NWIA_Jammu_and_Kashmir_Atlas.pdf#page=146). Bhatsa uses the observation centre in EarthWatch.py. The approximate Lake Tahoe point comes from the [ASTER Users Handbook, section 11.2](https://lpdaac.usgs.gov/documents/262/ASTER_User_Handbook_v2.pdf#page=45). Gir Forest uses [GeoNames](https://www.geonames.org/1271183/gir-forest.html). These points do not define study boundaries.
 
-The preview screens map extents over 150 km when a bounding box is available. The [Indian Sundarban reserve forest](https://rsis.ramsar.org/ris/2370) exceeds the 2,500 km² budget. The full polygon, area and processing budget still need verification before imagery retrieval.
+The preview screens map extents over 150 km when a bounding box is available. The full polygon, area and processing budget still need verification before imagery retrieval.
 
 ### Model routing
 

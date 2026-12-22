@@ -7,6 +7,7 @@ import os
 import re
 from datetime import date
 from functools import cache
+from math import ceil, cos, radians, sin, sqrt
 from pathlib import Path
 from time import monotonic
 from typing import Literal
@@ -38,6 +39,7 @@ class Location(BaseModel):
     name: str
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
+    boundingbox: tuple[float, float, float, float] | None = Field(default=None, exclude=True)
     attribution: str | None = Field(default=None, exclude_if=lambda v: v is None)
     cached: bool | None = Field(default=None, exclude_if=lambda v: v is None)
 
@@ -152,9 +154,6 @@ async def resolve_location(intent: Intent, text: str, log: logging.LoggerAdapter
     # Drop model-inferred qualifiers before geocoding. Still require a unique match.
     if region == name or not stated(region):
         region = ""
-    # Ramsar site 2370 alone spans 4,230 km². Do not substitute a smaller park.
-    if name in {"sundarbans", "indian sundarbans", "sundarban reserve forest"}:
-        return reject("The Indian Sundarbans exceed the 2,500 km² limit. Please name a smaller park or reserve.")
     if target and intent.kind != target.kind:
         return reject("Please clarify the type of place and its region.")
     if target and (not region or (region == "india" and target.country == "india")
@@ -194,7 +193,8 @@ async def resolve_location(intent: Intent, text: str, log: logging.LoggerAdapter
         return reject("This place spans more than 150 km. Please name a smaller area.")
     country = "india" if place.address["country_code"].lower() == "in" else "outside_india"
     return Location(country=country, kind=intent.kind, name=place.display_name, latitude=place.lat,
-                    longitude=place.lon, attribution=ATTRIBUTION, cached=cached)
+                    longitude=place.lon, boundingbox=place.feature_bounds(),
+                    attribution=ATTRIBUTION, cached=cached)
 
 
 def gemini_failure(exc: Exception, question: str) -> str:
@@ -345,3 +345,44 @@ that cannot be represented as whole years."""
     metric = "Annual green vegetation cover (NDVI proxy)" if vegetation else "Annual mean visible open-water area"
     return Scope(first_year=intent.first_year, last_year=intent.last_year, quarters=quarters,
                  metric=metric, vegetation=vegetation), target
+
+
+def square(latitude: float, longitude: float, box: tuple[float, float, float, float] | None) -> dict:
+    # Local WGS84 metres per degree at the square centre.
+    phi = radians(latitude)
+    factor = 1 - 0.00669438 * sin(phi) ** 2
+    horizontal = radians(6378137) * cos(phi) / sqrt(factor)
+    vertical = radians(6378137) * (1 - 0.00669438) / factor ** 1.5
+    side = 10000
+    if box:
+        south, north, west, east = box
+        side = ceil(1.2 * max((north - south) * vertical, (east - west) * horizontal))
+    dy = side / (2 * vertical)
+    dx = side / (2 * horizontal)
+    return dict(type="region_suggested", latitude=latitude, longitude=longitude,
+                side_meters=side, requires_resize=side > 100_000,
+                source="nominatim" if box else "fallback",
+                bounds=dict(south=latitude - dy, north=latitude + dy,
+                            west=longitude - dx, east=longitude + dx))
+
+
+async def suggest_region(target: Location) -> dict:
+    box, cached = target.boundingbox, target.cached
+    if cached is None:  # Registry camera points bypassed the original map lookup.
+        try:
+            async with asyncio.timeout(6):
+                places, cached = await geocoder.search(target.name, india_only_enabled())
+            matches = [bounds for p in places if p.matches(target.kind) and (bounds := p.feature_bounds())
+                       and bounds[0] <= target.latitude <= bounds[1]
+                       and bounds[2] <= target.longitude <= bounds[3]]
+            if len(matches) == 1:
+                box = matches[0]
+        except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, ValidationError):
+            pass  # A failed optional lookup still allows manual selection.
+    if box:
+        south, north, west, east = box
+        if (-90 <= south < north <= 90 and -180 <= west < east <= 180
+                and south <= target.latitude <= north and west <= target.longitude <= east):
+            region = square((south + north) / 2, (west + east) / 2, box)
+            return dict(region, attribution=ATTRIBUTION, cached=cached)
+    return square(target.latitude, target.longitude, None)

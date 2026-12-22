@@ -24,7 +24,12 @@ class Place(BaseModel):
     address: dict[str, str]
 
     addresstype: str = ""
+    osm_type: str = ""
     boundingbox: tuple[float, float, float, float] | None = None
+
+    def feature_bounds(self) -> tuple[float, float, float, float] | None:
+        # A node's display extent does not describe a mapped feature.
+        return None if self.osm_type == "node" else self.boundingbox
 
     def matches(self, kind: PlaceKind) -> bool:
         if kind == "city":

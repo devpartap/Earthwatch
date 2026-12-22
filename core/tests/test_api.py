@@ -500,11 +500,91 @@ def test_inferred_state_is_not_sent_to_geocoder(search, model):
     assert search.await_args.kwargs["params"]["q"] == "bengaluru"
 
 
-def test_forest_budget_before_lookup(search, model):
+def test_forest_uses_normal_extent_check(search, model):
     model.ainvoke.return_value["parsed"].update(
         location="Sundarbans", kind="forest", objective="green_cover",
     )
-    refusal, = events("Indian Sundarbans forest cover change from 2021 to 2025")
-    assert "2,500 km²" in refusal["message"]
-    search.assert_not_awaited()
-    preflight.missing_quarters.assert_not_awaited()
+    search.return_value = response([dict(lake, display_name="Sundarbans", category="natural",
+                                         type="wood", lat=22, lon=89, boundingbox=[21.7, 22.3, 88.7, 89.3])])
+    region = region_events("Indian Sundarbans forest cover change from 2021 to 2025")
+    assert 50_000 < region["side_meters"] < 100_000
+    assert not region["requires_resize"]
+
+
+@pytest.mark.parametrize("side, oversized", [(100_000, False), (100_001, True)])
+def test_square_size_limit(side, oversized):
+    # At the equator the padded longitude span determines the rounded side.
+    half_width = (side - 0.5) / (2 * 1.2 * 111319.490793)
+    region = preflight.square(0, 0, (-0.1, 0.1, -half_width, half_width))
+    assert region["side_meters"] == side
+    assert region["requires_resize"] is oversized
+
+
+def region_events(question):
+    result = client.post(url, json=dict(question=question, include_region=True))
+    assert result.status_code == 200
+    frames = [json.loads(line[5:]) for line in result.iter_lines() if line.startswith("data:")]
+    assert [f["type"] for f in frames] == [
+        "scope_checked", "location_resolved", "region_suggested", "preview_complete"]
+    assert "boundingbox" not in frames[1]
+    return frames[2]
+
+
+def test_region_reuses_bounds(search):
+    search.return_value = response([dict(lake, boundingbox=[19.6, 19.8, 85, 85.5])])
+    for cached in (False, True):
+        region = region_events(question)
+        assert region["source"] == "nominatim"
+        assert region["cached"] is cached
+        assert region["latitude"] == pytest.approx(19.7)
+        assert region["longitude"] == 85.25
+        assert region["bounds"]["west"] == pytest.approx(84.95)
+        assert 62000 < region["side_meters"] < 64000
+        assert not region["requires_resize"]
+    search.assert_awaited_once()
+
+
+def test_registry_stream_before_lookup(search, model):
+    import asyncio
+
+    model.ainvoke.return_value["parsed"].update(location="Dal Lake")
+    search.return_value = response([dict(lake, boundingbox=[34.06, 34.14, 74.85, 74.89])])
+
+    async def read():
+        response_stream = await api.investigate(api.Inquiry(question="Dal Lake", include_region=True))
+        iterator = response_stream.body_iterator
+        assert "scope_checked" in await anext(iterator)
+        assert "location_resolved" in await anext(iterator)
+        search.assert_not_awaited()
+        region = json.loads((await anext(iterator))[5:])
+        assert region["source"] == "nominatim"
+        assert region["bounds"]["north"] == pytest.approx(34.148)
+        assert not region["requires_resize"]
+        assert "preview_complete" in await anext(iterator)
+
+    asyncio.run(read())
+
+
+@pytest.mark.parametrize("rows", [None, [], [dict(lake, boundingbox=[19, 20, 85, 86])]])
+def test_manual_region_on_lookup_failure_or_mismatch(search, model, rows):
+    model.ainvoke.return_value["parsed"].update(location="Dal Lake")
+    if rows is None:
+        search.side_effect = TimeoutError()
+    else:
+        search.return_value = response(rows)
+    region = region_events("Dal Lake")
+    assert region["source"] == "fallback"
+    assert region["side_meters"] == 10000
+    assert region["latitude"] == 34.09722
+
+
+@pytest.mark.parametrize("extra", [
+    {}, {"boundingbox": [19.6, 19.6, 85, 86]},
+    {"osm_type": "node", "boundingbox": [19.6, 19.8, 85, 86]},
+])
+def test_point_only_extent_is_approximate(search, extra):
+    search.return_value = response([dict(lake, **extra)])
+    region = region_events(question)
+    assert region["source"] == "fallback"
+    assert region["longitude"] == float(lake["lon"])
+    search.assert_awaited_once()

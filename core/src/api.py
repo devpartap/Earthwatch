@@ -9,10 +9,10 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from preflight import Rejection, run_preflight
+from preflight import Rejection, run_preflight, suggest_region
 
 app = FastAPI(title="EarthWatch")
 app.add_middleware(
@@ -32,6 +32,7 @@ class RequestLog(logging.LoggerAdapter):
 
 class Inquiry(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    include_region: bool = False
     question: str = Field(min_length=1, max_length=500)
 
 
@@ -65,10 +66,18 @@ async def investigate(inquiry: Inquiry) -> Response:
         if target.attribution:
             message += f" {target.attribution}"
         end = json.dumps({"type": "preview_complete", "message": message})
-        frames = (scope.model_dump_json(), target.model_dump_json(), end)
-        body = "".join(f"data: {frame}\n\n" for frame in frames)
-        log.info("event=preview_complete elapsed_ms=%d", (monotonic() - started) * 1000)
-        return Response(body, media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+        async def frames():
+            yield f"data: {scope.model_dump_json()}\n\n"
+            yield f"data: {target.model_dump_json()}\n\n"
+            if inquiry.include_region:
+                region = await suggest_region(target)
+                yield f"data: {json.dumps(region)}\n\n"
+            log.info("event=preview_complete elapsed_ms=%d", (monotonic() - started) * 1000)
+            yield f"data: {end}\n\n"
+
+        return StreamingResponse(frames(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
     except (asyncio.CancelledError, GeneratorExit):
         log.info("event=cancelled elapsed_ms=%d", (monotonic() - started) * 1000)
         raise

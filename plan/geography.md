@@ -18,7 +18,7 @@ Start with these experimental limits. Calibrate them using [benchmarks](verifica
 
 | Constraint | Initial limit |
 | --- | ---: |
-| Study area | 2,500 km² |
+| Study area | 10,000 km² (100 × 100 km square) |
 | Maximum span | 150 km |
 | Sample periods | 24 |
 | Remote reads per investigation | 500 MB |

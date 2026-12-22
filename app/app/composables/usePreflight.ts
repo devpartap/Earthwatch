@@ -8,7 +8,7 @@ interface Scope {
   quarters: number
 }
 
-interface MapTarget {
+export interface MapTarget {
   type: 'location_resolved'
   name: string
   latitude: number
@@ -17,7 +17,19 @@ interface MapTarget {
   cached?: boolean
 }
 
-type PreflightEvent = Scope | MapTarget
+export interface Region {
+  type: 'region_suggested'
+  latitude: number
+  longitude: number
+  side_meters: number
+  bounds: { south: number, north: number, west: number, east: number }
+  source: 'nominatim' | 'fallback'
+  requires_resize: boolean
+  attribution?: string
+  cached?: boolean
+}
+
+type PreflightEvent = Scope | MapTarget | Region
   | { type: 'unsupported', message: string }
   | { type: 'preview_complete', message: string }
 
@@ -39,6 +51,17 @@ function parseEvent(data: string): PreflightEvent {
         && (event.cached === undefined || typeof event.cached === 'boolean')
         && (event.attribution === undefined || typeof event.attribution === 'string')) return event
       break
+    case 'region_suggested': {
+      const b = event.bounds
+      if (b && [b.south, b.north, b.west, b.east, event.latitude, event.longitude, event.side_meters].every(Number.isFinite)
+        && -90 <= b.south && b.south < event.latitude && event.latitude < b.north && b.north <= 90
+        && -180 <= b.west && b.west < event.longitude && event.longitude < b.east && b.east <= 180
+        && event.side_meters > 0 && typeof event.requires_resize === 'boolean'
+        && ['nominatim', 'fallback'].includes(event.source)
+        && (event.cached === undefined || typeof event.cached === 'boolean')
+        && (event.attribution === undefined || typeof event.attribution === 'string')) return event
+      break
+    }
     case 'unsupported':
     case 'preview_complete':
       if (typeof event.message === 'string' && event.message.trim()) return event
@@ -73,6 +96,7 @@ export function usePreflight() {
   const submitted = ref('')
   const scope = ref<Scope>()
   const target = ref<MapTarget>()
+  const region = ref<Region>()
   const message = ref('')
   const pending = ref(false)
   let active: AbortController | undefined
@@ -87,6 +111,7 @@ export function usePreflight() {
     submitted.value = ''
     scope.value = undefined
     target.value = undefined
+    region.value = undefined
     message.value = ''
   }
   onBeforeUnmount(reset)
@@ -101,17 +126,18 @@ export function usePreflight() {
     log.info('Request started')
     const timeout = setTimeout(() => {
       if (signal.aborted) return
+      region.value = undefined
       controller.abort()
-      log.warn('Request timed out after 45 seconds')
+      log.warn('Request timed out after 55 seconds')
       message.value = 'The preview timed out. Please try again.'
       pending.value = false
       active = undefined
-    }, 45_000)
+    }, 55_000)
     try {
       const response = await fetch(`${apiBase.replace(/\/$/, '')}/api/v1/investigations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({ question, include_region: true }),
         signal,
       })
       if (signal.aborted) return
@@ -142,17 +168,25 @@ export function usePreflight() {
           case 'location_resolved':
             target.value = event
             break
+          case 'region_suggested':
+            region.value = event
+            break
           case 'unsupported':
+            region.value = undefined
+            message.value = event.message
+            return
           case 'preview_complete':
             message.value = event.message
             return
         }
       }
       if (signal.aborted) return
+      region.value = undefined
       log.warn('Stream ended without a terminal event')
       message.value = 'The preview ended early. Please try again.'
     } catch (error) {
       if (signal.aborted) return
+      region.value = undefined
       // Browser exceptions can include response fragments or the request URL.
       if (error instanceof InvalidPreview || error instanceof SyntaxError) {
         log.error(error instanceof InvalidPreview ? error.message : 'Invalid event JSON')
@@ -170,5 +204,5 @@ export function usePreflight() {
     }
   }
 
-  return { submitted, scope, target, message, pending, investigate, reset }
+  return { submitted, scope, target, region, message, pending, investigate, reset }
 }
