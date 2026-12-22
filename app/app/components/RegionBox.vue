@@ -5,13 +5,14 @@ import type { MapTarget, Region } from '../composables/usePreflight'
 
 const { map, region, target } = defineProps<{ map: LibreMap, region: Region, target: MapTarget }>()
 const corners = ['nw', 'ne', 'se', 'sw']
-const emit = defineEmits<{ reset: [] }>()
+const emit = defineEmits<{ reset: [bounds?: Square['bounds']] }>()
 const confirmed = shallowRef<Square>()
 const details = ref(false)
+const processing = ref(false)
 const { latitude, longitude, side_meters, bounds } = region
 const initial = { latitude, longitude, side_meters, bounds: { ...bounds } }
 const selection = shallowRef<Square>(initial)
-const maxSideKm = 100
+const maxSideKm = region.max_side_km
 const oversized = computed(() => selection.value.side_meters > maxSideKm * 1000)
 const dimensions = computed(() => {
   const side = selection.value.side_meters
@@ -22,7 +23,7 @@ const dimensions = computed(() => {
 const credits = [...new Set([
   target.cached && 'Cached coordinates', region.cached && 'Cached bounds',
   target.attribution, region.attribution,
-].filter(Boolean))].join(' · ')
+].filter(Boolean))].join(' · ').replace(' · https://www.openstreetmap.org/copyright', '')
 const rect = ref({ x: 0, y: 0, w: 0, h: 0 })
 const boxStyle = computed(() => ({
   left: rect.value.x + 'px', top: rect.value.y + 'px',
@@ -36,11 +37,15 @@ function project() {
   rect.value = { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y }
 }
 
+function edit() {
+  processing.value = false
+  confirmed.value = undefined
+  emit('reset', selection.value.bounds)
+}
 function reset() {
   drag = undefined
   selection.value = initial
-  confirmed.value = undefined
-  emit('reset')
+  edit()
 }
 
 interface Drag {
@@ -103,7 +108,7 @@ onBeforeUnmount(() => {
 <template>
   <!-- Keep wheel zoom on the map, but isolate selection drags from its pan handlers. -->
   <Teleport :to="map.getCanvasContainer()">
-    <div class="region-box" :class="{ confirmed }" :style="boxStyle"
+    <div class="region-box" :class="{ confirmed, processing }" :style="boxStyle"
       @mousedown.stop @touchstart.stop @dblclick.stop @pointermove="move" @lostpointercapture="drag = undefined">
       <svg class="region-outline" aria-hidden="true">
         <rect width="100%" height="100%" pathLength="1" />
@@ -117,35 +122,39 @@ onBeforeUnmount(() => {
     </div>
   </Teleport>
   <Teleport to=".preview-stack">
-    <section class="region-panel conversation text-sm" :class="{ expanded: details }" aria-label="Study area">
+    <section v-if="!confirmed" class="region-panel conversation text-sm" :class="{ expanded: details }" aria-label="Study area">
       <div class="flex items-center justify-between gap-2 text-xs text-neutral">
         <span class="truncate" :title="target.name">{{ target.name }}</span>
         <button class="shrink-0 hover:text-white underline underline-offset-2" :aria-expanded="details" @click="details = !details">
           {{ details ? 'Hide details' : 'Preview details' }}
         </button>
       </div>
-      <h2 class="font-semibold mt-1" role="status">{{ confirmed ? 'Area confirmed for this preview' : 'Is this the area you want to investigate?' }}</h2>
+      <h2 class="font-semibold mt-1" role="status">Is this the area you want to investigate?</h2>
       <div class="flex flex-wrap justify-between items-center gap-2 mt-2">
         <span class="tabular-nums text-sky-200">{{ dimensions }}</span>
         <div class="flex gap-1 ml-auto">
           <button class="btn btn-sm btn-ghost rounded-full" @click="reset">Reset</button>
-          <button class="btn btn-sm btn-primary rounded-full px-5" :disabled="oversized" @click="confirmed = confirmed ? undefined : selection">
-            {{ confirmed ? 'Edit area' : 'Confirm area' }}
+          <button class="btn btn-sm btn-primary rounded-full px-5" :disabled="oversized || selection.side_meters < 10" @click="confirmed = selection; details = false">
+            Confirm area
           </button>
         </div>
       </div>
       <div class="text-xs mt-2">
         <p v-if="oversized" role="alert" class="text-amber-200">Too large. Drag a corner to resize to {{ maxSideKm }} km per side or less.</p>
-        <p v-if="!confirmed && region.source === 'fallback'">Approximate area. Please check the square.</p>
+        <p v-if="region.source === 'fallback'">Approximate area. Please check the square.</p>
         <p v-if="credits" class="text-neutral">{{ credits }}</p>
+        <p v-if="selection.side_meters < 10" role="alert">Choose at least 10 m per side.</p>
       </div>
     </section>
   </Teleport>
+  <WaterObservation v-if="confirmed" :square="confirmed" :map="map" :name="target.name"
+    :dimensions="dimensions" :credits="credits" @edit="edit" @reset="reset" @processing="processing = $event" />
 </template>
 
 <style>
 .preview-stack:has(.region-panel:not(.expanded)) [role="log"] { display: none; }
-.region-panel { padding: 14px 18px; animation: panel-in .45s ease-out .72s backwards; }
+.region-panel { padding: 14px 18px; animation: panel-in .32s ease-out backwards; }
+
 .region-panel button:enabled { cursor: pointer; }
 @keyframes panel-in { from { opacity: 0; translate: 0 10px; } }
 .region-box {
@@ -172,7 +181,13 @@ onBeforeUnmount(() => {
 }
 @keyframes region-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes region-fill { from { background: transparent; } }
-.region-box.confirmed { color: #7fffd5; background: #7fffd51f; }
+.region-box.confirmed { color: #7fffd5; background: transparent; }
+.destination:has(.confirmed) .destination-point { visibility: hidden; }
+.region-box.confirmed rect { animation: none; }
+.region-box.processing { animation: sensing 1.8s ease-in-out infinite alternate; }
+.region-box.processing rect { stroke-dasharray: .18 .07; animation: trace 3s linear infinite; }
+@keyframes trace { to { stroke-dashoffset: -1; } }
+@keyframes sensing { to { box-shadow: inset 0 0 42px #7fffd54a, 0 0 20px #7fffd544; } }
 .region-box button { position: absolute; pointer-events: auto; touch-action: none; }
 .region-box button:focus-visible { outline: 3px solid #38bdf8; }
 .region-box .interior { inset: 0; cursor: move; }

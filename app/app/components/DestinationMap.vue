@@ -27,9 +27,9 @@ const view = ref<'map' | 'loading' | 'earth' | 'unavailable'>('map')
 const earthSelected = computed(() => view.value === 'earth' || view.value === 'loading')
 
 // Keep the existing chat offset and reserve room for the editor and controls.
-function frameRegion() {
-  if (!map || !props.region) return
-  const { west, south, east, north } = props.region.bounds
+function frameRegion(bounds = props.region?.bounds) {
+  if (!map || !props.region || !bounds) return
+  const { west, south, east, north } = bounds
   const { clientWidth: w, clientHeight: h } = map.getContainer()
   const landscape = h <= 520 && w > h
   const margin = Math.min(90, w * .14)
@@ -37,7 +37,7 @@ function frameRegion() {
   map.fitBounds([[west, south], [east, north]], {
     padding: {
       top: Math.min(h * .28, w <= 440 ? 168 : 110),
-      bottom: landscape ? 0 : Math.max(0, Math.min(h * .61, panelSpace) - map.getPadding().bottom),
+      bottom: landscape ? 0 : Math.max(0, Math.min(h * .61, panelSpace) - (map.getPadding().bottom ?? 0)),
       left: margin, right: landscape ? w * .52 : margin,
     },
     linear: true,
@@ -45,7 +45,7 @@ function frameRegion() {
   })
 }
 
-watch(() => props.region, frameRegion)
+watch(() => props.region, () => frameRegion())
 
 function showMap() {
   clearTimeout(imageryTimeout)
@@ -78,7 +78,7 @@ function showEarth() {
     map.addLayer({
       id: 'earth', type: 'raster', source: 'earth',
       paint: { 'raster-fade-duration': matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 },
-    }, labels?.id)
+    }, labels?.id ?? (map.getLayer('observation-rgb') ? 'observation-rgb' : undefined))
   } catch {
     imageryUnavailable()
   }
@@ -152,8 +152,8 @@ onBeforeUnmount(() => {
   disposed = true
   clearTimeout(mapTimeout)
   clearTimeout(imageryTimeout)
-  map?.remove()
 })
+onUnmounted(() => map?.remove())
 </script>
 
 <template>
@@ -161,7 +161,7 @@ onBeforeUnmount(() => {
     <div ref="container" class="size-full" :aria-label="target.name" />
     <RegionBox v-if="landed && region && map" :map="map" :region="region" :target="target" @reset="frameRegion" />
     <div class="map-switch">
-      <div class="flex" role="group" aria-label="Map view">
+      <div class="flex" role="group" aria-label="Background map">
         <button :aria-pressed="!earthSelected" @click="showMap">Map</button>
         <button :aria-pressed="earthSelected" @click="showEarth">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
@@ -174,7 +174,7 @@ onBeforeUnmount(() => {
       <p v-if="view !== 'map'" role="status">
         <template v-if="view === 'loading'">Loading imagery…</template>
         <template v-else-if="view === 'unavailable'">Imagery unavailable</template>
-        <template v-else>Sentinel-2 · 2025 mosaic</template>
+        <template v-else>Base · 2025 mosaic</template>
       </p>
     </div>
   </div>

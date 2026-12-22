@@ -1,6 +1,6 @@
 # EarthWatch frontend
 
-The Nuxt frontend sends each submitted question to the [FastAPI preview](../core/README.md#anonymous-fastapi-preview). It displays the proposed comparison and centers the globe on the returned map target, or shows the reason a request is unsupported. The preview does not analyse imagery or rank years.
+The Nuxt frontend sends each submitted question to the [FastAPI preview](../core/README.md#anonymous-fastapi-preview). It displays the proposed comparison and centers the globe on the returned map target, or shows the reason a request is unsupported. After preview, you can measure visible water on one date. Annual ranking is planned.
 
 With Node.js 22.22.3 or 24.15.0 and pnpm installed, run these commands from `app/`.
 
@@ -26,7 +26,13 @@ After a location resolves, the browser loads MapLibre GL JS and requests the des
 
 Pan or use the zoom controls to explore. The marker shows the returned camera point. Switch between **Map** ([OpenStreetMap](https://www.openstreetmap.org/copyright) via OpenMapTiles) and **Earth** without changing the camera. Earth opens by default. The browser requests [EOX Maps](https://maps.eox.at/) imagery alongside the street map during the flight. If imagery fails or takes longer than 10 seconds, the street map appears instead. Select Earth to retry. Both views provide context only. The marker does not establish a study boundary.
 
-Nuxt requests `include_region: true`. Drag inside the suggested square to move it or drag a corner to resize. Keyboard users can focus the square or a corner and use the arrow keys, with Shift for larger steps. Reset restores the suggestion. Reduce oversized squares to 100 km per side or less. Confirm area locks the selection in this preview until you edit, reset or submit another question. Confirmation does not start satellite analysis.
+Nuxt requests `include_region: true`. Drag inside the suggested square to move it or drag a corner to resize. Keyboard users can focus the square or a corner and use the arrow keys, with Shift for larger steps. Reset restores the suggestion. Reduce oversized squares to the limit from `MAX_BBOX_KM` on the server. Confirm area locks the selection until you edit, reset or submit another question. Choose a UTC date and press **Measure water** to send the square centre, side and date to Python. Try 14 May 2024 near Dal Lake. If a date has no compatible scene, select one of the suggested acquisitions when available and measure again. The animated outline indicates a single pending request. Editing, resetting or leaving discards that request in the browser. Python may still finish a read.
+
+### Observation map
+
+Switch **True Colour**, **NDWI** and **Water Mask** over the same square. The date above the measurement belongs to the observation. The background Map and Earth views are independent. Adjust opacity or use the eye to compare with the background. The download button saves the original projected PNG preview for the active layer. Open **Technical details** for the timestamp, scene link, pixel counts and method. Collapse the panel for a larger map or use the focus button to fit the square again.
+
+The client loads Proj4js on demand and inverse-maps Web Mercator display pixels to the returned UTM grid using the EPSG code, affine transform and sampling stride. It interpolates projected coordinates on a 32-pixel mesh and samples the nearest original preview cell. Three static MapLibre canvas sources share that alignment. The display is approximate, especially for subsampled previews. Python alone measures full-resolution pixels. [Results and limitations](../core/README.md#one-water-observation) apply to the square.
 
 Earth uses the [EOX Sentinel-2 cloudless 2025 mosaic](https://tiles.maps.eox.at/wmts/1.0.0/WMTSCapabilities.xml), which contains modified Copernicus Sentinel data 2025. It combines observations from different dates and is independent of the question’s time range. The imagery is licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Commercial use requires a separate agreement or a different source.
 
@@ -39,6 +45,10 @@ Filter the browser console for `EarthWatch:preflight`, `EarthWatch:map` or `Eart
 The production build passed `pnpm build`. In Chromium with mocked SSE, the WebGL camera centered on Dal Lake and Chilika Lake. India-only, drought-cause and time-range refusals preserved the camera position. Additional checks covered split frames and UTF-8 characters, cached attribution, request replacement, reset, reduced motion, HTTP 422, network failure and early stream closure. Error checks also covered HTTP 503, malformed events, incorrect content type, a timeout with an accelerated timer and simulated WebGL context loss. The destination map checks used mocked preflight responses and live OpenFreeMap tiles. Blocking the map service kept the globe available. Desktop Dal Lake and mobile Chilika Lake views, zoom controls and return home were verified. Live EOX imagery opened by default. Switching views preserved the marker position on both screens. Blocking imagery requests restored the street map and a retry succeeded.
 
 The square editor was checked in Chromium with a local MapLibre style and chunked mock SSE. The desktop case supplied the region before landing. The touch case delivered it after landing. Checks covered dragging, resizing, pan and zoom anchoring, the square size limit, confirmation without another request, reset, stale events and a three-event preview. A separate Chromium check held imagery tiles and the suggested region back during landing, then verified the outline animation, reduced motion, confirmation at 100,000 metres and rejection at 100,001 metres. Run `node --experimental-strip-types tests/square.test.mjs` to check WGS84 dimensions and opposite-corner anchoring offline.
+
+## Observation verification
+
+Run `node --experimental-strip-types --test tests/*.test.mjs` for square geometry and raster alignment checks against Rasterio reference points. The production build was tested in Chromium at 1200 × 820 and 390 × 820 with a simulated preflight and replayed Python responses fetched from Earth Search. The 10 km Dal Lake square on 14 May 2024 returned 12.7743 km² candidate water, 97.93% usable and 2.0678 km² excluded. Tests covered an oversized edit, the missing 13 May acquisition, choosing 14 May, all layers, opacity, visibility, PNG download, details, collapse, editing during processing, reset and Escape. A 1280 × 820 check used live OpenFreeMap and EOX backgrounds.
 
 ## Imagery
 

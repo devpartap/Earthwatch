@@ -4,7 +4,7 @@
 
 ## Current map preview
 
-The Nuxt preview uses a custom WebGL globe. When Python resolves a camera target, load the MapLibre destination view with OpenFreeMap tiles during the flight. Show the editable square once the destination and region are ready. Keep confirmation local until server-side selection validation is available. Keep the globe available on map failure. Show the point and attribution without implying an approved boundary. Keep the default Earth view separate from investigation evidence. Label its EOX Sentinel-2 mosaic with the source year, independent of the proposed comparison.
+The Nuxt preview uses a custom WebGL globe. When Python resolves a camera target, load the MapLibre destination view with OpenFreeMap tiles during the flight. Show the editable square once the destination and region are ready. Confirmation unlocks a UTC date picker. Measure water submits the edited square and date for a single observation with true colour, NDWI and mask previews. Reproject the previews onto MapLibre and keep the observation date separate from the background mosaic. A floating panel becomes a collapsible bottom sheet on mobile. Show an indeterminate indicator until the single response arrives. Keep measurements scoped to the selected square and expose the source, method, counts and exclusions. Keep the globe available on map failure. Show the point and attribution without implying an approved boundary. Keep the default Earth view separate from investigation evidence. Label its EOX Sentinel-2 mosaic with the source year, independent of the proposed comparison.
 
 ## First investigation
 

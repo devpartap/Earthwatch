@@ -31,6 +31,13 @@ function ready() {
 }
 onUnmounted(() => clearInterval(timer))
 
+// A panel action can remove the focused button and return focus to the document.
+function leave(event: KeyboardEvent) {
+  if (event.key === 'Escape' && submitted.value) reset()
+}
+onMounted(() => window.addEventListener('keydown', leave))
+onBeforeUnmount(() => window.removeEventListener('keydown', leave))
+
 function submit() {
   const text = question.value.trim()
   if (!text || tooLong.value) return
@@ -40,7 +47,7 @@ function submit() {
 </script>
 
 <template>
-  <main class="relative overflow-clip isolate" :class="{ active: submitted, 'awaiting-region': pending && target && !region }" @keydown.esc="reset">
+  <main class="relative overflow-clip isolate" :class="{ active: submitted, 'awaiting-region': pending && target && !region }">
     <div class="stars absolute inset-0 pointer-events-none" aria-hidden="true" />
     <EarthGlobe :composer="composer" :centered="!!submitted" :target="target" :region="region" @ready="ready" @map-status="mapStatus = $event" />
     <header class="absolute">

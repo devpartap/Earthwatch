@@ -25,6 +25,7 @@ export interface Region {
   bounds: { south: number, north: number, west: number, east: number }
   source: 'nominatim' | 'fallback'
   requires_resize: boolean
+  max_side_km: number
   attribution?: string
   cached?: boolean
 }
@@ -57,6 +58,7 @@ function parseEvent(data: string): PreflightEvent {
         && -90 <= b.south && b.south < event.latitude && event.latitude < b.north && b.north <= 90
         && -180 <= b.west && b.west < event.longitude && event.longitude < b.east && b.east <= 180
         && event.side_meters > 0 && typeof event.requires_resize === 'boolean'
+        && Number.isInteger(event.max_side_km) && event.max_side_km > 0
         && ['nominatim', 'fallback'].includes(event.source)
         && (event.cached === undefined || typeof event.cached === 'boolean')
         && (event.attribution === undefined || typeof event.attribution === 'string')) return event
@@ -69,7 +71,7 @@ function parseEvent(data: string): PreflightEvent {
   throw new InvalidPreview('Invalid event payload')
 }
 
-async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<PreflightEvent> {
+async function* readEvents(body: ReadableStream<BufferSource>): AsyncGenerator<PreflightEvent> {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader()
   let pending = ''
   try {
