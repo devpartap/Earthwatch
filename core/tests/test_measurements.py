@@ -1,0 +1,146 @@
+"""Synthetic scenes only. No credentials, catalogue or network required."""
+
+from datetime import date
+from io import BytesIO
+from unittest.mock import Mock
+from base64 import b64decode
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+import api
+import imagery
+import measurements
+import preflight
+
+client = TestClient(api.app)
+url = "/api/v1/observations"
+square = dict(latitude=34.09722, longitude=74.86278, side_meters=1000, day="2024-05-14")
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    monkeypatch.setenv("MAX_BBOX_KM", "100")
+    monkeypatch.setattr(imagery.Reads, "request", Mock(side_effect=AssertionError("Network access")))
+
+
+def test_config_limits_preview_and_processing(monkeypatch):
+    monkeypatch.setenv("MAX_BBOX_KM", "5")
+    region = preflight.square(34, 75, None)
+    assert region["max_side_km"] == 5 and region["requires_resize"]
+    measurements.study_grid(measurements.Selection(**dict(square, side_meters=5000)))
+    reply = client.post(url, json=dict(square, side_meters=5001))
+    assert reply.status_code == 422 and "5 km" in reply.json()["message"]
+    imagery.Reads.request.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid", [
+    {"day": "2015-01-01"}, {"day": "2100-01-01"}, {"side_meters": 9},
+    {"bounds": {}}, {"side_meters": 100001}, {"latitude": 0, "longitude": 0},
+    {"latitude": 28.6139, "longitude": 77.209, "side_meters": 100000},
+    # Amritsar centre inside, western edge outside India.
+    {"latitude": 31.63, "longitude": 74.87, "side_meters": 70000},
+])
+def test_invalid_selection_stops_before_catalogue(invalid):
+    assert client.post(url, json={**square, **invalid}).status_code == 422
+    imagery.Reads.request.assert_not_called()
+
+
+def test_harmonization_and_nodata():
+    band = dict(scale=0.0001, offset=-0.1, nodata=0)
+    raw = np.array([0, 1500], dtype=np.uint16)
+    np.testing.assert_allclose(imagery.reflectance(raw, band, True), [np.nan, 0.15])
+    np.testing.assert_allclose(imagery.reflectance(raw, band, False), [np.nan, 0.05], atol=1e-7)
+
+
+def test_water_excludes_bad_quality_denominators_and_outside():
+    result = measurements.water_index(
+        np.array([3., 1., 2., 2., 0., np.nan, 1., 1.]),
+        np.array([1., 3., 2., 1., 0., 1., 1., 0.]),
+        np.array([4, 5, 6, 8, 6, 5, 3, 6]),
+        np.array([True] * 7 + [False]))
+    np.testing.assert_allclose(result, [.5, -.5, 0, np.nan, np.nan, np.nan, np.nan, np.nan])
+
+
+def test_exact_date_and_full_tile():
+    reads = Mock(downloaded=0)
+    response = reads.post.return_value
+    response.content = b""
+    grid = {"proj:shape": [100, 100], "proj:transform": [10, 0, 0, 0, -10, 1000]}
+    scene = dict(id="synthetic", assets=dict.fromkeys(imagery.BANDS, grid),
+                 properties={"datetime": "2024-05-14T03:00:00Z", "proj:epsg": 32643, "eo:cloud_cover": 18})
+    response.json.return_value = dict(features=[scene])
+    args = (reads, [74, 34, 75, 35], date(2024, 5, 14), 32643)
+    assert imagery.find_scene(*args, (0, 0, 1000, 1000)) == scene
+    with pytest.raises(imagery.Unavailable, match="single compatible"):
+        imagery.find_scene(*args, (0, 0, 1000, 1020))
+    scene["properties"]["datetime"] = "2024-05-15T03:00:00Z"
+    with pytest.raises(imagery.Unavailable, match="2024-05-15"):
+        imagery.find_scene(*args, (0, 0, 1000, 1000))
+
+
+def test_measurement_and_previews(monkeypatch):
+    scene = dict(id="synthetic", properties={"datetime": "2024-05-14T03:00:00Z"})
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: scene)
+    shape = measurements.study_grid(measurements.Selection(**square))[-1]
+    scl = np.full(shape, 4)
+    scl[20:30, 20:30] = 9
+    scl[30:40, 30:40] = 6
+    green = np.full(shape, 0.1)
+    green[20:40, 20:40] = 0.3
+    bands = dict(scl=scl, green=green, nir=np.full(shape, 0.2))
+    monkeypatch.setattr(measurements, "read_band", lambda r, s, key, *args: bands.get(key, green).copy())
+    response = client.post(url, json=square)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    data = response.json()
+    assert data["water_km2"] == 0.03 and data["missing_km2"] == 0.01
+    assert data["coverage"] == 1 - 100 / data["square_pixels"]
+    assert data["scene_id"] == "synthetic" and data["selection"] == square
+    assert set(data["images"]) == {"rgb", "ndwi", "mask"}
+    mask = Image.open(BytesIO(b64decode(data["images"]["mask"].split(",")[1])))
+    assert mask.getpixel((21, 21)) == (60, 65, 75)
+    assert mask.getpixel((31, 31)) == (0, 160, 235)
+    scl[:] = 9
+    assert "No clear pixels" in client.post(url, json=square).json()["message"]
+
+
+def test_read_limits_and_failure():
+    with imagery.Reads() as reads:
+        reads.downloaded = imagery.MAX_BYTES
+        with pytest.raises(imagery.Unavailable, match="Download"):
+            reads.fetch_range("unused", 1, 1)
+        reads.deadline = 0
+        with pytest.raises(imagery.Unavailable, match="Time"):
+            reads.timeout()
+    imagery.Reads.request.side_effect = OSError("private information")
+    response = client.post(url, json=square)
+    assert response.status_code == 503 and "private" not in response.text
+
+
+def test_synthetic_cog_reads_aligned_window_and_expands_scl(monkeypatch):
+    from rasterio.io import MemoryFile
+    from rasterio.transform import from_origin
+
+    pixels = np.arange(512 * 512, dtype="uint32").reshape(512, 512).astype("uint8")
+    with MemoryFile() as file:
+        with file.open(driver="GTiff", height=512, width=512, count=1, dtype="uint8",
+                       crs="EPSG:32643", transform=from_origin(0, 10240, 20, 20),
+                       tiled=True, blockxsize=128, blockysize=128) as dataset:
+            dataset.write(pixels, 1)
+        tif = file.read()
+
+    def ranges(url, start, length):
+        return tif[start:start + length], len(tif)
+
+    base = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/"
+    scene = {"assets": {"scl": {"href": base + "synthetic/SCL.tif"}}}
+    with imagery.Reads() as reads:
+        fetch = Mock(side_effect=ranges)
+        monkeypatch.setattr(reads, "fetch_range", fetch)
+        result = imagery.read_band(reads, scene, "scl", 32643, (9980, 0, 10240, 40))
+        np.testing.assert_array_equal(result, pixels[-2:, -13:].repeat(2, 0).repeat(2, 1))
+        assert fetch.call_count >= 2
+        with pytest.raises(OSError, match="Misaligned"):
+            imagery.read_band(reads, scene, "scl", 32643, (9990, 0, 10240, 40))

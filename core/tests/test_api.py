@@ -33,6 +33,7 @@ def model(monkeypatch):
     monkeypatch.setattr(model_pool, "MODELS", [model_pool.Model("fake", 1, 250_000, 20)])
     monkeypatch.setattr(preflight, "config", {})
     monkeypatch.delenv("INDIA_ONLY", raising=False)
+    monkeypatch.delenv("MAX_BBOX_KM", raising=False)
     return parser
 
 

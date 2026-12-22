@@ -12,6 +12,10 @@
 
 A forest stretching 1,000 km can cross many scenes even if narrow. Reject excessive span before constructing a huge grid. Offer a park, district or user-drawn section. For Karnataka-wide queries, offer a smaller area and explain what the result would cover.
 
+## Current square implementation
+
+`MAX_BBOX_KM` sets the server and editor side limit in whole kilometres (1–100, default 100). For single observations the server reconstructs the WGS84 square and requires full containment in the bundled [Natural Earth geometry](../core/README.md#one-water-observation). Check the projected 10 m window and estimated uncompressed inputs against the transfer budget before discovery. Require one covering tile and cap actual raster reads independently. A valid size alone does not guarantee coverage. Defer feature masking and multi-tile mosaics.
+
 ## Budget before retrieval
 
 Start with these experimental limits. Calibrate them using [benchmarks](verification.md).

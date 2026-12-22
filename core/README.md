@@ -1,6 +1,6 @@
 # EarthWatch Python prototype
 
-**Work in progress.** EarthWatch explores how satellite imagery can help track changes in reservoir surface water. The current prototype analyses a single Sentinel-2 observation from February 2024 near Bhatsa Reservoir in Maharashtra, India.
+**Work in progress.** EarthWatch explores how satellite imagery can help track changes in reservoir surface water. The original prototype analyses one Bhatsa observation. The [observation API](#one-water-observation) measures candidate water in a confirmed square on a chosen date. See [features](features.md) for progress.
 
 ## Run locally
 
@@ -26,6 +26,7 @@ Set the server variables in the ignored `core/.env` or the process environment. 
 ```dotenv
 GOOGLE_API_KEY=your_key_here
 INDIA_ONLY=true
+MAX_BBOX_KM=100
 ```
 
 From `core/`, run `uv sync --locked`, then `uv run uvicorn api:app --app-dir src --reload`. Check [health](http://127.0.0.1:8000/healthz) and [OpenAPI](http://127.0.0.1:8000/docs). Run offline tests with `uv run --locked --offline pytest -q` after syncing.
@@ -48,11 +49,11 @@ Send a question (1–500 trimmed characters) and optionally `"include_region": t
 Example SSE frame for a manual starting square, rounded for display. Each frame ends with a blank line.
 
 ```text
-data: {"type":"region_suggested","latitude":34.09722,"longitude":74.86278,"side_meters":10000,"bounds":{"south":34.05214,"north":34.14230,"west":74.80860,"east":74.91696},"source":"fallback","requires_resize":false}
+data: {"type":"region_suggested","latitude":34.09722,"longitude":74.86278,"side_meters":10000,"max_side_km":100,"bounds":{"south":34.05214,"north":34.14230,"west":74.80860,"east":74.91696},"source":"fallback","requires_resize":false}
 
 ```
 
-Start the flight on `location_resolved`. For new places reuse the search bounds. For registry targets the server allows six seconds for a Nominatim lookup after sending the location. A unique matching extent containing the camera point yields `source: "nominatim"` with `attribution` and `cached`. Centre the square on the bounds and pad the longer dimension by 10% at each end using local WGS84 metres per degree. Coordinates are decimal degrees. Map extents may be approximate. Missing or unsuitable bounds yield a 10 km fallback centred on the camera point. Above 100 km per side, `requires_resize` is true. The suggestion does not verify geography, coverage or compute limits. Confirmation and imagery processing are pending.
+Start the flight on `location_resolved`. For new places reuse the search bounds. For registry targets the server allows six seconds for a Nominatim lookup after sending the location. A unique matching extent containing the camera point yields `source: "nominatim"` with `attribution` and `cached`. Centre the square on the bounds and pad the longer dimension by 10% at each end using local WGS84 metres per degree. Coordinates are decimal degrees. Map extents may be approximate. Missing or unsuitable bounds yield a 10 km fallback centred on the camera point. Above `max_side_km` per side, `requires_resize` is true. The separate observation request validates the edited square before retrieval.
 
 For a valid body that cannot start a preview, the response is JSON with `type: "unsupported"` and a user-facing `message`. HTTP 422 covers scope, date and location refusals, 429 indicates local quota exhaustion, 503 indicates configuration or provider failure and 500 indicates unexpected errors.
 
@@ -96,3 +97,33 @@ Run a single preview process. It identifies EarthWatch, serializes requests, wai
 ### Server logs
 
 Run the **EarthWatch API** PyCharm configuration or the Uvicorn command above. Follow a single stream by its random `request_id` in the console. Application logs include elapsed milliseconds, model quota, lookup source, cache hits and the terminal event. Warnings indicate map search failures or exhausted local quota. Model failures log at ERROR with the HTTP code, Google status and up to 500 characters of the redacted provider message when available. Raw exceptions and response bodies stay out of application logs. Browser responses omit provider details. Use Uvicorn's `--log-level warning` to reduce output.
+
+## One water observation
+
+After confirming a square in Nuxt, pick a UTC date and choose **Measure water**. To exercise the same path without a model key, start the API and run the following command.
+
+```sh
+curl -sS http://127.0.0.1:8000/api/v1/observations \
+  -H 'Content-Type: application/json' \
+  -d '{"latitude":34.09722,"longitude":74.86278,"side_meters":10000,"day":"2024-05-14"}' \
+  -o /tmp/earthwatch-observation.json
+```
+
+Set `MAX_BBOX_KM=100` locally or use a smaller value such as `10` on a hosted instance. This is the maximum **side length** in whole kilometres from 1 through 100. The default is 100. Restart FastAPI after changing it. The minimum measurement side is 10 m. A square within the limit can still exceed the 500 MB budget, cross a tile edge or fall outside the supported boundary. Run one API process with up to two concurrent observations. The 180-second deadline is checked between operations and limits read timeouts.
+
+The server rebuilds the WGS84 square and checks its entire extent against [Natural Earth 1:10m admin 0 countries](https://github.com/nvkelso/natural-earth-vector/blob/9380cca83db5f9aef52d5e762765100745f84b27/geojson/ne_10m_admin_0_countries.geojson). The bundled [India geometry](src/india.geojson) is the unmodified geometry of the public-domain `ADM0_A3=IND` feature extracted on 2026-12-22. It is a generalized coverage filter, with potential errors near borders and coasts. International preview mode does not widen imagery access.
+
+The API searches Earth Search within five days either side for suggestions and processes only the requested date. It prefers lower scene cloud cover among compatible tiles. One tile must contain the projected window. Pixel centres inside the drawn square count. The 20 m SCL is repeated onto aligned 10 m cells. Classes 4–6 with finite green and NIR reflectance and a positive denominator are usable. The calculation applies published scale and any outstanding offset once. NDWI = (B03 − B08) / (B03 + B08). Candidate water includes usable pixels above zero. Area uses the projected grid transform. Coverage is the usable share of cells inside the square. Missing pixels remain unknown. RGB uses B04/B03/B02 with a 0–0.3 stretch. Preview PNGs sample at most 1,024 pixels per axis. Counts use full resolution.
+
+The JSON includes the selection, BBOX, acquisition timestamp, Earth Search item link, projected grid, method version, coverage, area and pixel counts, transfer counter and three PNG data URLs. Evidence stays in the response. No observation cache or permanent job is created. A 422 can indicate a rejected selection, missing scene or unusable observation. A 429 means both slots are occupied. A 503 means imagery retrieval failed.
+
+### Live checks
+
+Both 10 km squares use the provisional NDWI > 0 rule. These observations measure the selected squares, including any nearby water bodies. Floating vegetation can obscure open water. Neither result establishes a lake boundary, volume, drought or annual minimum.
+
+| Centre (latitude, longitude) | Sentinel-2 L2A scene | Candidate water | Usable |
+| --- | --- | ---: | ---: |
+| Dal Lake (34.09722, 74.86278) | [S2B_43SDT_20240514_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_43SDT_20240514_0_L2A) | 12.7743 km² | 97.93% |
+| Bhatsa (19.548, 73.431) | [S2A_43QCB_20240206_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_43QCB_20240206_0_L2A) | 16.5884 km² | 97.16% |
+
+The original Bhatsa script uses a snapped UTM square and also requires valid red and blue values. The API clips to the map square and uses only the NDWI bands for reflectance validity, so small differences are expected. Contains modified Copernicus Sentinel data (2024) via Earth Search.

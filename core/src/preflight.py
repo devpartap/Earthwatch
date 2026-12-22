@@ -347,23 +347,41 @@ that cannot be represented as whole years."""
                  metric=metric, vegetation=vegetation), target
 
 
-def square(latitude: float, longitude: float, box: tuple[float, float, float, float] | None) -> dict:
+def max_bbox_km() -> int:
+    limit = int(os.getenv("MAX_BBOX_KM", config.get("MAX_BBOX_KM", "100")))
+    if not 1 <= limit <= 100:
+        raise ValueError("MAX_BBOX_KM must be 1–100")
+    return limit
+
+
+def metres_per_degree(latitude: float) -> tuple[float, float]:
     # Local WGS84 metres per degree at the square centre.
     phi = radians(latitude)
     factor = 1 - 0.00669438 * sin(phi) ** 2
     horizontal = radians(6378137) * cos(phi) / sqrt(factor)
     vertical = radians(6378137) * (1 - 0.00669438) / factor ** 1.5
+    return horizontal, vertical
+
+
+def square_bounds(latitude: float, longitude: float, side: int) -> dict:
+    horizontal, vertical = metres_per_degree(latitude)
+    dy = side / (2 * vertical)
+    dx = side / (2 * horizontal)
+    return dict(south=latitude - dy, north=latitude + dy,
+                west=longitude - dx, east=longitude + dx)
+
+
+def square(latitude: float, longitude: float, box: tuple[float, float, float, float] | None) -> dict:
+    horizontal, vertical = metres_per_degree(latitude)
     side = 10000
     if box:
         south, north, west, east = box
         side = ceil(1.2 * max((north - south) * vertical, (east - west) * horizontal))
-    dy = side / (2 * vertical)
-    dx = side / (2 * horizontal)
+    limit = max_bbox_km()
     return dict(type="region_suggested", latitude=latitude, longitude=longitude,
-                side_meters=side, requires_resize=side > 100_000,
+                side_meters=side, max_side_km=limit, requires_resize=side > limit * 1000,
                 source="nominatim" if box else "fallback",
-                bounds=dict(south=latitude - dy, north=latitude + dy,
-                            west=longitude - dx, east=longitude + dx))
+                bounds=square_bounds(latitude, longitude, side))
 
 
 async def suggest_region(target: Location) -> dict:

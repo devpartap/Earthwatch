@@ -4,14 +4,18 @@ import asyncio
 import json
 import logging
 import traceback
+from threading import BoundedSemaphore
 from time import monotonic
 from uuid import uuid4
 
 from fastapi import FastAPI
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from imagery import Unavailable
+from measurements import Selection, measure_water
 from preflight import Rejection, run_preflight, suggest_region
 
 app = FastAPI(title="EarthWatch")
@@ -90,3 +94,27 @@ async def investigate(inquiry: Inquiry) -> Response:
             Rejection(message="EarthWatch hit an unexpected error. Please try again.").model_dump(),
             status_code=500,
         )
+
+
+observation_slots = BoundedSemaphore(2)
+
+
+def observation_response(selection: Selection) -> JSONResponse:
+    headers = {"Cache-Control": "no-store"}
+    if not observation_slots.acquire(blocking=False):
+        return JSONResponse({"message": "Two observations are running. Try again shortly."}, 429)
+    try:
+        return JSONResponse(measure_water(selection), headers=headers)
+    except Unavailable as exc:
+        return JSONResponse({"message": str(exc)}, 422, headers=headers)
+    except Exception as exc:
+        logging.getLogger("uvicorn.error.earthwatch").error("observation_failed error=%s", type(exc).__name__)
+        return JSONResponse({"message": "Could not read Sentinel-2 imagery. Please retry."}, 503, headers=headers)
+    finally:
+        observation_slots.release()
+
+
+@app.post("/api/v1/observations")
+async def observe(selection: Selection) -> JSONResponse:
+    """Measure candidate open water on a single UTC date within a confirmed square."""
+    return await run_in_threadpool(observation_response, selection)

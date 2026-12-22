@@ -2,6 +2,10 @@
 
 [Plan index](README.md)
 
+## Single observation baseline
+
+The [current implementation](../core/README.md#one-water-observation) measures one user-selected date in a confirmed square. Nearby dates are suggestions only. Require a single covering tile. Count projected grid cells whose centres fall inside the square. Report provisional water and missing area together. Validate the threshold independently before using it for historical conclusions.
+
 ## Define the comparison
 
 For “after 2020”, start in 2021. For the initial demo compare 2021–2025, the five complete years in the example. Resolve relative dates at request time. Disclose any scope limit and list partial years separately. Ask before narrowing an explicit range.
