@@ -10,7 +10,13 @@ const indices = props.analysis === 'combined' ? 'NDWI + NDVI' : props.analysis =
 type Comparison = { green_km2: number, unclear_km2: number, water_to_green: number | null }
 type Row = { excluded?: Record<string, number>, screened_day?: string, year: number, quarter: number, day?: string, scenes?: string[], pixels: number, water_km2?: number, green_km2?: number, unclear_km2?: number, water_to_green?: number | null,
   rejected: { day: string, reason: string, scenes: string[], pixels?: number }[] }
-type Result = { quarter_pixels: Record<number, number | null>, type: 'complete', analysis: Analysis, green_threshold?: number,
+type Change = { gain_km2: number, loss_km2: number, net_km2: number, relative: number | null,
+  zones: Record<string, { shared: number, total: number, net_km2: number | null }> }
+type Result = {
+  frequency: { water: string, views: string, counts: string, stride: number, samples: number } | null
+  change: Record<number, Record<string, Change>>
+  excluded_km2: number
+  quarter_pixels: Record<number, number | null>, type: 'complete', analysis: Analysis, green_threshold?: number,
   green_means: Record<string, number>, comparisons: Record<number, Comparison>, transitions: Record<number, { image: string, km2: number, share: number | null }>, means: Record<string, number>, minima: number[], matched: Record<number, number>,
   mean_change_km2: number | null, largest_change_quarter: number | null, quarter_change_km2: Record<number, number>, quarters: number[], common_pixels: number, verified: boolean, citations?: string[] }
 type Frame = { downloaded_bytes?: number } & (Result | { type: 'started', rows: Row[], token: string, total: number, epsg: number }
@@ -74,7 +80,8 @@ const series = computed(() => Object.entries(result.value?.means ?? {}).map(([ye
     path: points.map((point, i) => point ? (points[i - 1] ? 'L' : 'M') + point.x + ' ' + point.y : '').join(' '),
   }
 }))
-const area = (value: number) => value.toLocaleString('en', { maximumSignificantDigits: 4 }) + ' km²'
+const { area, hectares, unit, convert } = useArea()
+const relative = new Intl.NumberFormat('en', { style: 'percent', signDisplay: 'exceptZero', maximumSignificantDigits: 3 })
 
 function rerun() {
   resume = undefined
@@ -141,6 +148,9 @@ onBeforeUnmount(() => controller?.abort())
       <button v-if="retryable" class="btn btn-sm rounded-full" @click="running ? controller?.abort() : run()">{{ running ? 'Cancel' : resume ? 'Resume' : 'Retry' }}</button>
     </div>
     <template v-else>
+      <div class="flex justify-end mb-2">
+        <button class="chip" @click="hectares = !hectares">Show {{ hectares ? 'km²' : 'hectares' }}</button>
+      </div>
       <div class="text-sm leading-relaxed" role="status">
         <div v-if="analysis === 'combined' && series.length">
           <strong>{{ result.quarters.length === 4 ? 'Annual' : 'Matched quarter' }} averages in the selected square</strong>
@@ -177,7 +187,7 @@ onBeforeUnmount(() => controller?.abort())
         :analysis="analysis" @download="downloaded = $event" @rerun="rerun" />
       <figure v-if="series.length" class="reveal mt-3">
         <figcaption class="flex justify-between items-baseline">
-          <strong class="text-sm">{{ label }} · km²</strong>
+          <strong class="text-sm">{{ label }} · {{ unit }}</strong>
           <span class="text-neutral">{{ result.quarters.length === 4 ? 'Annual' : 'Matched quarter' }} averages</span>
         </figcaption>
         <div class="flex gap-x-4 gap-y-1 flex-wrap my-2">
@@ -189,7 +199,7 @@ onBeforeUnmount(() => controller?.abort())
         <div class="relative pb-11">
           <svg class="plot" viewBox="0 0 348 136" aria-hidden="true">
             <g v-for="tick in [0, .5, 1]" :key="tick" :transform="'translate(0 ' + y(tick * peak) + ')'">
-              <text y="4" fill="#bbc4ca">{{ Number((tick * peak).toPrecision(3)) }}</text>
+              <text y="4" fill="#bbc4ca">{{ Number(convert(tick * peak).toPrecision(3)) }}</text>
               <path d="M52 0H332" stroke="#ffffff24" />
             </g>
             <path :d="'M' + x(selected - 1) + ' 6V129'" stroke="#ffffff66" stroke-dasharray="3 4" />
@@ -215,6 +225,28 @@ onBeforeUnmount(() => controller?.abort())
               In Q{{ selected }}, {{ analysis === 'vegetation' ? 'vegetation' : 'visible water' }} covered <strong>{{ area(Math.abs(detail.change)) }} {{ detail.change > 0 ? 'more' : 'less' }}</strong>
               in {{ years.last_year }} than in {{ years.first_year }}.
             </p>
+            <div v-for="(delta, name) in result.change[selected]" :key="name" class="my-3 border-t border-white/10 pt-2 tabular-nums">
+              <div class="flex justify-between font-medium text-white">
+                <span>{{ name === 'water' ? 'Water' : 'Green cover' }} · {{ years.first_year }} → {{ years.last_year }}</span>
+                <span>{{ delta.relative == null ? 'No baseline cover' : relative.format(delta.relative) }}</span>
+              </div>
+              <div class="grid grid-cols-3 gap-1 my-2">
+                <span class="text-teal-200">Gained<br>{{ area(delta.gain_km2) }}</span>
+                <span class="text-orange-200">Lost<br>{{ area(delta.loss_km2) }}</span>
+                <span>Net<br>{{ area(delta.net_km2) }}</span>
+              </div>
+              <details>
+                <summary class="cursor-pointer text-sky-200">Net change by quadrant</summary>
+                <div class="grid grid-cols-2 gap-1 my-2">
+                  <div v-for="(zone, direction) in delta.zones" :key="direction" class="bg-white/5 p-2 rounded-lg">
+                    {{ direction }} · {{ zone.net_km2 == null ? 'Gap' : area(zone.net_km2) }}
+                    <p class="text-white/60">{{ zone.shared }} / {{ zone.total }} pixels</p>
+                  </div>
+                </div>
+                North is up. Each quadrant needs 80% shared coverage.
+              </details>
+            </div>
+            <p>{{ area(result.excluded_km2) }} outside shared coverage</p>
             <div v-for="sample in detail.samples" :key="sample.year" class="mt-2">
               <div class="flex justify-between"><span>{{ sample.day }}</span><strong>{{ area(sample.area!) }} {{ label.toLowerCase() }}</strong></div>
               <template v-if="sample.comparison">
@@ -232,6 +264,7 @@ onBeforeUnmount(() => controller?.abort())
           <p v-else>Q{{ selected }} was excluded from every average. {{ omission(selected) }}</p>
         </div>
       </figure>
+      <WaterFrequency v-if="result.frequency" :data="result.frequency" />
       <p class="my-3 text-white/70">
         <template v-if="series.length">Each point uses one Sentinel-2 observation and the same usable pixels.</template>
         The square may include nearby features or miss parts of the named place.
@@ -245,14 +278,14 @@ onBeforeUnmount(() => controller?.abort())
       <summary class="cursor-pointer text-sky-200">Method, dates and satellite scenes</summary>
       <p class="text-xs mt-2">Selected square · {{ dimensions }}</p>
       <p v-if="result" class="text-xs">{{ result.common_pixels }} / {{ total }} shared pixels · {{ result.verified ? 'Model finding verified against Python' : 'Python comparison' }} {{ result.citations?.join(' · ') }}</p>
-      <p v-for="line in series" :key="line.year">{{ line.year }} mean · {{ line.mean }} km²</p>
+      <p v-for="line in series" :key="line.year">{{ line.year }} mean · {{ area(line.mean) }}</p>
       <p class="text-xs my-2"><span v-if="analysis !== 'vegetation'">Water · NDWI (B03, B08) &gt; 0. </span><span v-if="analysis !== 'water'">Green · NDVI (B08, B04) &gt; {{ result?.green_threshold ?? 'provisional cutoff' }}. </span>SCL 4–6 · 10 m · EPSG {{ epsg || '…' }}. Seasonal threshold unvalidated. At least 80% shared coverage required.</p>
       <details v-for="(row,i) in rows" :key="i" class="border-t border-white/15 py-1 text-xs break-all">
-        <summary class="cursor-pointer tabular-nums">{{ row.year }} Q{{ row.quarter }} · {{ row.day || 'Gap' }} · {{ result?.matched[i] != null ? result.matched[i] + ' km² matched' : row.pixels + ' usable pixels' }}</summary>
+        <summary class="cursor-pointer tabular-nums">{{ row.year }} Q{{ row.quarter }} · {{ row.day || 'Gap' }} · {{ result?.matched[i] != null ? area(result.matched[i]!) + ' matched' : row.pixels + ' usable pixels' }}</summary>
         <p>{{ row.pixels }} / {{ total }} usable · before matching
-          <span v-if="row.water_km2 != null"> · {{ row.water_km2 }} km² water</span>
-          <span v-if="row.green_km2 != null"> · {{ row.green_km2 }} km² green</span>
-          <span v-if="row.unclear_km2 != null"> · {{ row.unclear_km2 }} km² unclear · water / green {{ row.water_to_green?.toPrecision(3) ?? 'undefined' }}</span></p>
+          <span v-if="row.water_km2 != null"> · {{ area(row.water_km2) }} water</span>
+          <span v-if="row.green_km2 != null"> · {{ area(row.green_km2) }} green</span>
+          <span v-if="row.unclear_km2 != null"> · {{ area(row.unclear_km2) }} unclear · water / green {{ row.water_to_green?.toPrecision(3) ?? 'undefined' }}</span></p>
         <p v-if="exclusions(row)">Excluded cells on {{ row.day ?? row.screened_day }} · {{ exclusions(row) }}</p>
         <a v-for="scene in row.scenes" :key="scene" class="block text-sky-200 underline" target="_blank" rel="noopener noreferrer"
           :href="'https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/' + encodeURIComponent(scene)">{{ scene }}</a>

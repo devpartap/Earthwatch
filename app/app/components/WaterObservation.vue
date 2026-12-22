@@ -4,16 +4,18 @@ import type { Analysis } from '../composables/usePreflight'
 import type { Layer } from '../composables/useObservation'
 import type { Square } from '../utils/square'
 
-const { analysis, map, square, dimensions, name, credits } = defineProps<{
-  analysis: Analysis, map: LibreMap, square: Square, dimensions: string, name: string, credits: string
+const { landIndices, analysis, map, square, dimensions, name, credits } = defineProps<{
+  landIndices: boolean, analysis: Analysis, map: LibreMap, square: Square, dimensions: string, name: string, credits: string
 }>()
 const emit = defineEmits<{ edit: [], reset: [], processing: [value: boolean] }>()
-const { day, result, pending, error, nearby, measure } = useObservation(square, analysis)
+const { day, result, pending, error, nearby, measure } = useObservation(square, analysis, landIndices)
 const { layer, opacity, visible, status } = useObservationLayers(map, result)
+const { hectares, area } = useArea()
 const layers: Partial<Record<Layer, string>> = {
   rgb: 'True Colour',
   ...(analysis !== 'vegetation' && { ndwi: 'NDWI' }),
   ...(analysis !== 'water' && { ndvi: 'NDVI' }),
+  ...(landIndices && { mndwi: 'MNDWI', ndwi20: 'NDWI 20 m', ndmi: 'NDMI', ndbi: 'NDBI', bsi: 'BSI' }),
   mask: analysis === 'water' ? 'Water Mask' : 'Cover Mask',
 }
 const today = new Date().toISOString().slice(0, 10)
@@ -83,23 +85,28 @@ onMounted(() => {
     <p class="text-xs text-teal-200 mb-2 font-semibold">EarthWatch</p>
     <div v-if="result" class="reveal">
       <div class="reading" role="status">
+        <div class="flex justify-end mb-2">
+          <button class="chip" @click="hectares = !hectares">Show {{ hectares ? 'km²' : 'hectares' }}</button>
+        </div>
         <div class="grid gap-2" :class="{ 'grid-cols-2': analysis === 'combined' }">
           <div v-if="result.water_km2 != null" class="text-sky-200">Candidate water
-            <p class="text-xl font-medium text-white">{{ result.water_km2 }} km²</p>
+            <p class="text-xl font-medium text-white">{{ area(result.water_km2!) }}</p>
+            <span v-if="result.water_share != null">{{ percent.format(result.water_share) }} of usable area</span>
           </div>
           <div v-if="result.green_km2 != null" class="text-emerald-200">Candidate green cover
-            <p class="text-xl font-medium text-white">{{ result.green_km2 }} km²</p>
+            <p class="text-xl font-medium text-white">{{ area(result.green_km2!) }}</p>
+            <span v-if="result.green_share != null">{{ percent.format(result.green_share) }} of usable area</span>
           </div>
         </div>
-        <p v-if="analysis === 'combined'" class="mt-2">Water / green · {{ result.water_to_green?.toPrecision(3) ?? 'No green cover' }} · {{ result.unclear_km2 }} km² unclear</p>
+        <p v-if="analysis === 'combined'" class="mt-2">Water / green · {{ result.water_to_green?.toPrecision(3) ?? 'No green cover' }} · {{ area(result.unclear_km2!) }} unclear</p>
         <p v-if="result.green_threshold != null">Provisional NDVI &gt; {{ result.green_threshold }} · Greenness alone cannot identify forests or plant health.</p>
         <div class="track"><div :style="{ width: result.coverage * 100 + '%' }" /></div>
         <div class="flex justify-between gap-1 flex-wrap">
           <span>{{ percent.format(result.coverage) }} usable</span>
-          <span class="text-amber-100">{{ result.missing_km2 }} km² excluded</span>
+          <span class="text-amber-100">{{ area(result.missing_km2!) }} excluded</span>
         </div>
       </div>
-      <div role="group" aria-label="Observation layer" class="layers">
+      <div role="group" aria-label="Observation layer" class="layers" :class="{ extended: landIndices }">
         <button v-for="(label, key) in layers" :key="key" :aria-pressed="layer === key"
           @click="choose(key)">{{ label }}</button>
       </div>
@@ -108,7 +115,22 @@ onMounted(() => {
         <template v-else-if="layer === 'mask'"><template v-if="analysis !== 'vegetation'"><i style="background:#00a0eb"/>Water</template>
           <template v-if="analysis !== 'water'"><i style="background:#23af57"/>Green</template>
           <template v-if="analysis === 'combined'"><i style="background:#f5992f"/>Unclear</template> <i style="background:#f4ebd5"/>Other usable <i/>Excluded</template>
-        <template v-else>−1 <i class="ramp"/> 0 <i class="ramp" :class="layer === 'ndvi' ? 'green' : 'blue'"/> +1 <i/>Excluded</template>
+        <template v-else>−1 <i class="ramp"/> 0 <i class="ramp" :class="['ndwi', 'ndwi20', 'mndwi'].includes(layer) ? 'blue' : 'green'"/> +1 <i/>Excluded</template>
+      </div>
+      <p v-if="result.land && layer === 'ndmi'" class="text-amber-100 mb-2">
+        Experimental NDMI · {{ result.land.vegetated }} usable 20 m cells with NDVI &gt; {{ result.land.threshold }}.
+        Grey includes non-green cells. This moisture signal cannot diagnose plant stress.
+      </p>
+      <p v-if="result.land && (layer === 'ndwi20' || layer === 'mndwi')" class="text-amber-100 mb-2">
+        Experimental · {{ result.land.paired }} shared 20 m cells.
+        <template v-if="result.land.paired">NDWI and MNDWI disagree on {{ result.land.different }} at a zero cutoff. Check true colour near buildings.</template>
+      </p>
+      <div v-if="result.land && (layer === 'ndbi' || layer === 'bsi')" class="text-xs space-y-1 mb-2">
+        <p class="text-amber-200">Experimental · 20 m · {{ layer === 'ndbi' ? 'High NDBI can indicate buildings or bare soil.' : 'High BSI suggests exposed soil. Compare with NDBI and true colour.' }}</p>
+        <p v-if="result.land.usable_cells">{{ result.land.usable_cells }} usable cells in the square.
+          Of {{ result.land.positive_ndbi }} with positive NDBI, {{ result.land.both_positive }} also have positive BSI.</p>
+        <p v-else>No complete usable 20 m cells in this square.</p>
+        <p>Seasonal validation is pending. These signals cannot establish urban growth.</p>
       </div>
       <div class="flex items-center gap-2">
         <button class="tool" :aria-label="visible ? 'Hide layer' : 'Show layer'" :aria-pressed="visible" @click="visible = !visible">
@@ -145,7 +167,7 @@ onMounted(() => {
         <p class="text-neutral mt-1">{{ day ? day + ' UTC' : 'Last 3 months' }}</p>
         <dl class="spectral-bands">
           <dt>Visible</dt><dd>B02 Blue · B03 Green · B04 Red</dd>
-          <dt>Infrared</dt><dd>B08 Near-infrared</dd>
+          <dt>Infrared</dt><dd>B08 Near-infrared{{ landIndices ? " · B11 Shortwave infrared" : "" }}</dd>
           <dt>Quality</dt><dd>SCL scene classification</dd>
         </dl>
       </div>
@@ -164,11 +186,12 @@ onMounted(() => {
         <div class="grid gap-2 reveal">
           <p>{{ result.acquired }}<br><a class="underline text-sky-200" :href="result.source" target="_blank" rel="noopener noreferrer">{{ result.scene_id }} ↗</a></p>
           <p>{{ result.method }}</p>
-          <p v-if="analysis !== 'water'">NDWI = (B03 − B08) / (B03 + B08). The provisional rule counts NDWI &gt; {{ result.threshold }}.</p>
+          <p v-if="result.land">Experimental layers average four clear 10 m cells per 20 m B11 cell. MNDWI uses B03 and B11 on the same cells as NDWI 20 m. NDMI uses B08 and B11 where 20 m NDVI exceeds {{ result.land.threshold }}. NDBI reverses that band order. BSI also uses B04 and B02.</p>
+          <p v-if="analysis !== 'vegetation'">NDWI = (B03 − B08) / (B03 + B08). The provisional rule counts NDWI &gt; {{ result.threshold }}.</p>
           <p v-if="analysis !== 'water'">NDVI = (B08 − B04) / (B08 + B04). The provisional cutoff is {{ result.green_threshold }}.</p>
           <p v-if="analysis === 'combined'">Pixels above both thresholds are unclear and excluded from both areas.</p>
           <p>20 m scene classes {{ result.scl_classes.join(', ') }} aligned to the 10 m grid. Each requested index needs valid reflectances and a positive denominator. RGB can show clouds and shadows.</p>
-          <p>{{ result.usable_pixels.toLocaleString() }} usable ({{ result.usable_km2 }} km²) · {{ result.square_pixels.toLocaleString() }} in the square.</p>
+          <p>{{ result.usable_pixels.toLocaleString() }} usable ({{ area(result.usable_km2!) }}) · {{ result.square_pixels.toLocaleString() }} in the square.</p>
           <p>EPSG:{{ result.grid.epsg }} · {{ result.grid.shape.join(' × ') }} pixels</p>
           <p>{{ result.attribution }}</p>
         </div>

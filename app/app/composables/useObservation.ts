@@ -2,7 +2,7 @@ import type { Square } from '../utils/square'
 
 import type { Analysis } from './usePreflight'
 
-export type Layer = 'ndvi' | 'rgb' | 'ndwi' | 'mask'
+export type Layer = 'ndmi' | 'ndwi20' | 'mndwi' | 'ndbi' | 'bsi' | 'ndvi' | 'rgb' | 'ndwi' | 'mask'
 export interface Observation {
   selection: Omit<Square, 'bounds'> & { day: string }
   bbox: [number, number, number, number]
@@ -21,6 +21,8 @@ export interface Observation {
   threshold: number
   scl_classes: number[]
   coverage: number
+  water_share: number | null
+  green_share: number | null
   water_km2?: number
   green_km2?: number
   green_threshold?: number
@@ -32,11 +34,12 @@ export interface Observation {
   usable_pixels: number
   square_pixels: number
   downloaded_bytes: number
+  land?: { paired: number, different: number, vegetated: number, threshold: number, usable_cells: number, positive_ndbi: number, both_positive: number }
   preview_stride: number
-  images: Record<'rgb' | 'mask', string> & Partial<Record<'ndwi' | 'ndvi', string>>
+  images: Record<'rgb' | 'mask', string> & Partial<Record<Layer, string>>
 }
 
-export function useObservation(square: Square, analysis: Analysis) {
+export function useObservation(square: Square, analysis: Analysis, landIndices: boolean) {
   const { apiBase } = useRuntimeConfig().public
   const day = ref('')
   const result = shallowRef<Observation>()
@@ -65,7 +68,7 @@ export function useObservation(square: Square, analysis: Analysis) {
     active = controller
     pending.value = true
     const { latitude, longitude, side_meters } = square
-    const request = { analysis, latitude, longitude, side_meters, ...(day.value ? { day: day.value } : {}) }
+    const request = { analysis, ...(landIndices && { land_indices: true }), latitude, longitude, side_meters, ...(day.value ? { day: day.value } : {}) }
     try {
       const response = await fetch(`${apiBase.replace(/\/$/, '')}/api/v1/observations`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -89,7 +92,8 @@ export function useObservation(square: Square, analysis: Analysis) {
         || (analysis === 'combined' && (!Number.isFinite(data.unclear_km2)
           || !(data.water_to_green === null || Number.isFinite(data.water_to_green))))
         || !Number.isFinite(data.coverage) || !Number.isFinite(data.missing_km2)
-        || !['mask', 'rgb', ...(analysis !== 'water' ? ['ndvi'] : []), ...(analysis !== 'vegetation' ? ['ndwi'] : [])].every(key => data.images?.[key]?.startsWith('data:image/png;base64,'))) {
+        || (landIndices && !data.land)
+        || ![...(landIndices ? ['ndbi', 'bsi', 'ndmi', 'ndwi20', 'mndwi'] : []), 'mask', 'rgb', ...(analysis !== 'water' ? ['ndvi'] : []), ...(analysis !== 'vegetation' ? ['ndwi'] : [])].every(key => data.images?.[key]?.startsWith('data:image/png;base64,'))) {
         error.value = 'The response could not be matched to this observation. Please retry.'
         return
       }

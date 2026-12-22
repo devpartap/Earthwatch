@@ -1,5 +1,5 @@
 import type { InjectionKey } from 'vue'
-import type { Observation } from './useObservation'
+import type { Layer, Observation } from './useObservation'
 
 function reading(data: Observation) {
   const parts = []
@@ -43,7 +43,7 @@ export function createChat(submitted: Ref<string>, observation: ComputedRef<stri
 export const chatKey: InjectionKey<ReturnType<typeof createChat>> = Symbol('chat')
 
 export function useFollowUp(place: string, result: Ref<Observation | undefined>,
-  choose: (key: 'rgb' | 'mask' | 'ndwi' | 'ndvi') => void, rerun: (date: string) => void) {
+  choose: (key: Layer) => void, rerun: (date: string) => void) {
   const chat = inject(chatKey)!
   const { apiBase } = useRuntimeConfig().public
   const controller = new AbortController()
@@ -109,12 +109,20 @@ export function useFollowUp(place: string, result: Ref<Observation | undefined>,
           data.unclear_km2 != null && 'Orange indicates conflicting detections.',
           'Cream marks other usable pixels and grey marks excluded pixels.',
         ].filter(Boolean).join(' '),
+        ndmi: 'NDMI is shown only for provisional green cells at 20 m.',
+        mndwi: 'Compare MNDWI with NDWI 20 m on the same usable cells.',
+        ndwi20: 'NDWI uses averaged green and near-infrared reflectance at 20 m here.',
+        ndbi: 'High NDBI may indicate built surfaces or bare soil. Check BSI and true colour.',
+        bsi: 'Higher BSI suggests exposed soil. Neither index proves urban growth.',
         ndvi: 'The NDVI view shows higher values in green. Grey pixels are excluded.',
         ndwi: 'The NDWI view shows higher values in blue. Grey pixels are excluded.',
       }
-      if (action === 'mask' || action === 'rgb' || action === 'ndwi' || action === 'ndvi') {
-        if (!data.images[action as keyof Observation['images']]) {
-          turns.value.push('Edit the area and select Water + green cover to include both indices.')
+      const experimental = ['ndbi', 'bsi', 'ndmi', 'mndwi', 'ndwi20'].includes(action)
+      if (experimental || ['mask', 'rgb', 'ndwi', 'ndvi'].includes(action)) {
+        if (!data.images[action as Layer]) {
+          turns.value.push(experimental
+            ? 'Edit the area and enable experimental B11 layers before confirming.'
+            : 'Edit the area and select Water + green cover to include both indices.')
           return
         }
         choose(action)

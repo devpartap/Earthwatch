@@ -136,3 +136,9 @@ These 10 km squares use the provisional NDWI > 0 rule. These observations measur
 | Vembanad (9.6, 76.4), recent search on 22 December 2026 | [S2C_43PFL_20261123_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2C_43PFL_20261123_0_L2A) | 57.1317 km² | 95.52% |
 
 The original Bhatsa script uses a snapped UTM square and also requires valid red and blue values. The water-only API clips to the map square and uses only the NDWI bands for reflectance validity, so small differences are expected. Contains modified Copernicus Sentinel data (2024, 2026) via Earth Search.
+
+### Seasonal land index checks
+
+Run `uv run python src/check_land.py export/reviewed.csv` with one independently reviewed, aligned 20 m cell per row. Use columns `scene,cell,season,label,source,B02,B04,B08,B11`. Record acquisition ID, grid cell ID, local season, label (`built_up` or `bare_soil`) and a dated reference citation. Use clear SCL 4–6 cells inside the square, supplying surface reflectance means for complete 2 × 2 blocks and native B11. Use NaN for missing reflectance. Reviewers must assign labels independently of these indices and SCL. Check dates, alignment and provenance manually.
+
+The script requires both classes in at least two seasons and reports usable, positive and overlapping counts by season and label. Compare positive NDBI on bare soil with BSI overlap, and check how often BSI also flags buildings. Zero is an exploratory cutoff. The script cannot verify source independence or authorize a growth claim. No reviewed dataset ships with the project.

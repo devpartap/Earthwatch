@@ -206,7 +206,7 @@ def read_band(reads, scene, key, epsg, extent):
 
 def read_window(opener, key, epsg, extent):
     with rio.open("band.tif", driver="GTiff", opener=opener) as src:
-        step = 20 if key == "scl" else 10
+        step = 20 if key in ("scl", "swir16") else 10
         if src.crs != rio.CRS.from_epsg(epsg) or src.res != (step, step):
             raise OSError("Incompatible source grid")
         window = from_bounds(*extent, transform=src.transform).round_offsets().round_lengths()

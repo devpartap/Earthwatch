@@ -290,6 +290,8 @@ def test_green_observation(monkeypatch, analysis):
     values = dict(red=.1, nir=.3, green=.2, blue=.1, scl=4)
     monkeypatch.setattr(measurements, "read_band", lambda r, s, key, *args: np.full(shape, values[key]))
     result = client.post(url, json=selection).json()
+    assert result["green_share"] == 1
+    assert result["water_share"] == (0 if analysis == "combined" else None)
     assert result["green_km2"] == result["usable_km2"]
     assert result["selection"] == selection
     assert "ndvi" in result["images"]
@@ -298,3 +300,32 @@ def test_green_observation(monkeypatch, analysis):
         assert result["water_to_green"] == result["unclear_pixels"] == 0
     else:
         assert "water_km2" not in result
+
+
+def test_optional_land_layers(monkeypatch):
+    scene = dict(id="synthetic", assets={"swir16": {}}, properties={"datetime": "2024-05-14T03:00:00Z"})
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: scene)
+    shape = measurements.study_grid(measurements.Selection(**square))[-1]
+
+    def read(reads, item, key, *args):
+        if key == "swir16":
+            return np.full(tuple(n // 2 for n in shape), .4)
+        return np.full(shape, 5 if key == "scl" else .2)
+
+    monkeypatch.setattr(measurements, "read_band", read)
+    base = client.post(url, json=square).json()
+    result = client.post(url, json=dict(square, land_indices=True)).json()
+    assert "land" not in base
+    assert all(result["images"][k] == v for k, v in base["images"].items())
+    assert result["water_km2"] == base["water_km2"]
+    assert set(result["images"]) - set(base["images"]) == {"ndbi", "bsi", "ndwi20", "mndwi", "ndmi"}
+    land = result["land"]
+    assert land["paired"] > 0 and land["different"] == land["vegetated"] == 0
+    assert 0 < land["usable_cells"] == land["positive_ndbi"] == land["both_positive"]
+    assert land["usable_cells"] * 4 <= result["usable_pixels"]
+    monkeypatch.setattr(measurements, "covering_scenes", lambda *args: [scene])
+    monkeypatch.setattr(measurements, "MAX_BYTES", int(shape[0] * shape[1] * 9))
+    recent = client.post(url, json={**{k: v for k, v in square.items() if k != "day"}, "land_indices": True})
+    assert recent.json()["land"] == land
+    scene["assets"].clear()
+    assert "B11" in client.post(url, json=dict(square, land_indices=True)).json()["message"]

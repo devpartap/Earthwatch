@@ -107,6 +107,7 @@ main.active .composer:has(.observation) {
 .observation .track { height: 4px; border-radius: 5px; background: #ffe6b7; margin: 12px 0 6px; overflow: hidden; }
 .observation .track div { height: 100%; background: #7fffd5; }
 .observation .layers { display: flex; gap: 2px; padding: 4px; border-radius: 99px; background: #fff1; margin: 14px 0 10px; }
+.observation .layers.extended { display: grid; grid-template-columns: repeat(3, 1fr); border-radius: 18px; }
 .observation .layers button { flex: 1; border-radius: inherit; min-height: 40px; font-weight: 550; transition: background .2s, color .2s; }
 .observation .layers [aria-pressed=true] { background: white; color: #080808; }
 .observation .legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; margin-bottom: 8px; font-size: 11px; }

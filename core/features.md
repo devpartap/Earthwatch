@@ -43,14 +43,14 @@ Use the Sentinel-2 scene classification layer (SCL) to skip unusable pixels in e
 
 ### Any band set · Reuse existing maps
 
-- [ ] Show area in km² or hectares, percentage of usable area and missing area.
-- [ ] Show area gained, area lost, net change and percentage change.
-- [ ] Compare parts of the study area or fixed zones around a feature.
+- [x] Show area in km² or hectares, percentage of usable area and missing area.
+- [x] Show area gained, area lost, net change and percentage change.
+- [x] Compare net change in four grid quadrants of the selected square.
 
 ### B03 (green) + B08 (near-infrared) · Water
 
-- [ ] Map how often NDWI detects water and how many clear views each pixel had.
-- [ ] Show how water area changes by season and compare the same season across years.
+- [x] Map how often NDWI detects water and how many clear views each sampled preview pixel had.
+- [x] Show how water area changes by calendar quarter and compare the same quarter across years.
 - [ ] Show where the shoreline moved far enough to measure reliably.
 
 ### B04 (red) + B08 (near-infrared) · Vegetation
@@ -65,14 +65,16 @@ Use the Sentinel-2 scene classification layer (SCL) to skip unusable pixels in e
 
 ### B03 + B11 (shortwave infrared) · Water near buildings
 
-- [ ] Test MNDWI near buildings. Add B08 to compare it with NDWI on the same pixels.
+- [x] Compare MNDWI with NDWI on shared 20 m cells in a single view and test synthetic disagreement.
+- [ ] Review detection errors near buildings against independent labels.
 
 ### B08 + B11 · Built-up areas and plant moisture
 
-- [ ] Test NDBI to find possible built-up areas.
-- [ ] Test NDMI to compare moisture in areas already mapped as vegetation.
+- [x] Test experimental NDBI for possible built-up areas on synthetic observations.
+- [x] Test NDMI on synthetic green cells and display it for provisional 20 m NDVI above 0.3.
+- [ ] Validate moisture comparisons across dates.
 
 ### B02 (blue) + B04 + B08 + B11 · Bare soil and urban growth
 
-- [ ] Test BSI to find bare soil that looks like built-up land.
+- [x] Test BSI overlap with positive NDBI on synthetic observations.
 - [ ] Check NDBI and BSI against independent labels across seasons before reporting urban growth.

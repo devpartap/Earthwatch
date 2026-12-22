@@ -363,3 +363,31 @@ def test_preview_ready_when_complete_frame_arrives(monkeypatch):
     monkeypatch.setattr(history.History, "sample", sample)
     monkeypatch.setattr(history.History, "preview_pair", lambda job, q: {"images": []})
     asyncio.run(check())
+
+
+def test_change_and_frequency_exclude_gaps():
+    from base64 import b64decode
+
+    job = history.History(history.WaterSeries(
+        latitude=19.076, longitude=72.8777, side_meters=100,
+        first_year=2020, last_year=2021,
+    ))
+    job.rows = [{"year": year} for year in job.request.years for _ in range(4)]
+    valid = job.inside.copy()
+    cells = np.flatnonzero(valid)
+    before = np.zeros_like(valid)
+    before.flat[cells[:3]] = True
+    after = np.zeros_like(valid)
+    after.flat[cells[2:5]] = True
+    job.masks[0] = np.packbits(valid), np.packbits(before)
+    valid.flat[cells[0]] = False
+    job.masks[4] = np.packbits(valid), np.packbits(after)
+    result = job.compare()
+    delta = result["change"][1]["water"]
+    assert delta["gain_km2"] == .0002 and delta["loss_km2"] == .0001
+    assert delta["relative"] == .5
+    assert sum(z["net_km2"] for z in delta["zones"].values()) == .0001
+    counts = np.frombuffer(b64decode(result["frequency"]["counts"]), dtype="uint8")
+    assert counts.reshape(-1, 2)[cells[:3]].tolist() == [[1, 1], [1, 2], [2, 2]]
+    job.masks[0] = np.packbits(valid), np.packbits(np.zeros_like(valid))
+    assert job.compare()["change"][1]["water"]["relative"] is None

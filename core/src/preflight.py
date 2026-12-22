@@ -106,7 +106,7 @@ class Intent(BaseModel):
 class FollowUp(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     action: Literal["area", "coverage", "method", "source", "selection", "limits",
-                    "rgb", "mask", "ndwi", "ndvi", "recent", "date", "new_place", "unsupported"]
+                    "rgb", "mask", "ndwi", "ndvi", "ndbi", "bsi", "ndmi", "mndwi", "ndwi20", "recent", "date", "new_place", "unsupported"]
     day: str
 
 

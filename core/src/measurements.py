@@ -18,7 +18,7 @@ from rasterio.warp import transform_geom
 
 from catalogue import FIRST_FULL_YEAR, SEARCH
 from imagery import MAX_BYTES, Reads, Unavailable, covering_scenes, find_scene, read_band
-from indices import normalized_difference
+from indices import land_indices_20m, normalized_difference, water_moisture_20m
 from preflight import Analysis, india_only_enabled, max_bbox_km, metres_per_degree, square_bounds
 
 
@@ -29,6 +29,10 @@ class Selection(BaseModel):
     side_meters: int = Field(strict=True, ge=10)
     day: date | None = None
     analysis: Analysis = "water"
+
+
+class ObservationSelection(Selection):
+    land_indices: bool = False
 
 
 @cache
@@ -85,8 +89,8 @@ def study_grid(selection):
     left, bottom = floor(west / 20) * 20, floor(south / 20) * 20
     right, top = ceil(east / 20) * 20, ceil(north / 20) * 20
     shape = ((top - bottom) // 10, (right - left) // 10)
-    # Four uint16 channels and one quarter-resolution uint8 mask.
-    if shape[0] * shape[1] * 8.25 > MAX_BYTES:
+    # Four uint16 channels and one quarter-resolution uint8 mask, plus optional 20 m B11.
+    if shape[0] * shape[1] * (8.75 if isinstance(selection, ObservationSelection) and selection.land_indices else 8.25) > MAX_BYTES:
         raise Unavailable("Estimated imagery exceeds 500 MB. Choose a smaller square.")
     return bbox, epsg, polygon, (left, bottom, right, top), shape
 
@@ -144,7 +148,7 @@ def previews(indices, classes, inside, rgb):
     for key, index in indices.items():
         values = np.clip(np.nan_to_num(index), -1, 1)
         heat = np.empty_like(mask)
-        high = (0, 105, 185) if key == "ndwi" else (0, 120, 50)
+        high = (0, 105, 185) if key in ("ndwi", "ndwi20", "mndwi") else (0, 120, 50)
         for channel, ramp in enumerate(zip((145, 75, 20), (255, 250, 230), high)):
             heat[:, :, channel] = np.interp(values, [-1, 0, 1], ramp)
         heat[~np.isfinite(index)] = (60, 65, 75)
@@ -165,14 +169,15 @@ def recent_start(end: date) -> date:
     return date(year, month, min(end.day, monthrange(year, month)[1]))
 
 
-def recent_scene(reads, bbox, epsg, extent, inside):
+def recent_scene(reads, bbox, epsg, extent, inside, land_indices=False):
     end = datetime.now(UTC).date()
     start = recent_start(end)
     scenes = covering_scenes(reads, bbox, start, end, epsg, extent)
     if not scenes:
         raise Unavailable(f"No Sentinel-2 acquisitions from {start} to {end}.")
     # Reserve four reflectance bands and one 20 m quality mask per candidate.
-    capacity = (MAX_BYTES - reads.downloaded - 8 * inside.size) // (inside.size // 4)
+    reserved = 8 * inside.size + (inside.size // 2 if land_indices else 0)
+    capacity = (MAX_BYTES - reads.downloaded - reserved) // (inside.size // 4)
     if capacity < 1:
         raise Unavailable("Estimated imagery exceeds 500 MB. Choose a smaller square.")
     total = int(inside.sum())
@@ -193,8 +198,9 @@ def recent_scene(reads, bbox, epsg, extent, inside):
     return *best, dict(start=str(start), end=str(end), candidates=len(scenes), checked=checked)
 
 
-def measure_water(selection: Selection) -> dict:
+def measure_water(selection: ObservationSelection) -> dict:
     bbox, epsg, polygon, extent, shape = study_grid(selection)
+    land = selection.land_indices
     grid = from_origin(extent[0], extent[3], 10, 10)
     inside = geometry_mask([polygon], shape, grid, invert=True)
     with Reads() as reads:
@@ -203,7 +209,7 @@ def measure_water(selection: Selection) -> dict:
             scene = find_scene(reads, bbox, selection.day, epsg, extent)
             scl = read_band(reads, scene, "scl", epsg, extent)
         else:
-            scene, scl, search = recent_scene(reads, bbox, epsg, extent, inside)
+            scene, scl, search = recent_scene(reads, bbox, epsg, extent, inside, land)
             day = date.fromisoformat(scene["properties"]["datetime"][:10])
             selection = selection.model_copy(update={"day": day})
 
@@ -220,21 +226,47 @@ def measure_water(selection: Selection) -> dict:
         display_indices = {}
         visible = {}
         rgb = []
+        land_bands = {}
         for name in ("red", "green", "blue"):
             values = band(name)
             rgb.append(values[::stride, ::stride].copy())
             if (name == "red" and analysis != "water") or (name == "green" and analysis != "vegetation"):
                 visible[name] = values
+            if land:
+                land_bands[name] = values
             del values
         nir = band("nir")
+        if land:
+            if "swir16" not in scene["assets"]:
+                raise Unavailable("B11 is unavailable. Try another date or disable experimental layers.")
+            swir = band("swir16")
+            paired = different = vegetated = 0
+            usable_cells = positive = overlap = 0
         counts = np.zeros(256, dtype=np.int64)
         # Align processing blocks to preview rows. Counts always use every cell.
-        block = (512 // stride) * stride
+        block = (512 // (2 * stride)) * (2 * stride)
         for start in range(0, shape[0], block):
             rows = slice(start, start + block)
             dest = slice(start // stride, (start + block) // stride)
             classes, indices = classify(nir[rows], scl[rows], inside[rows],
                                         **{k: v[rows] for k, v in visible.items()})
+            if land:
+                valid = inside[rows] & (scl[rows] >= 4) & (scl[rows] <= 6)
+                signals = land_indices_20m(
+                    land_bands["red"][rows], land_bands["blue"][rows], nir[rows],
+                    swir[start // 2:(start + block) // 2], valid)
+                signals.update(water_moisture_20m(
+                    land_bands["green"][rows], land_bands["red"][rows], nir[rows],
+                    swir[start // 2:(start + block) // 2], valid, GREEN_THRESHOLD))
+                paired += int(np.isfinite(signals["mndwi"]).sum())
+                different += int(((signals["mndwi"] > 0) != (signals["ndwi20"] > 0)).sum())
+                vegetated += int(np.isfinite(signals["ndmi"]).sum())
+                built = signals["ndbi"] > 0
+                usable_cells += int(np.isfinite(signals["ndbi"]).sum())
+                positive += int(built.sum())
+                overlap += int((built & (signals["bsi"] > 0)).sum())
+                for key, signal in signals.items():
+                    indices[key] = signal.repeat(2, axis=0).repeat(2, axis=1)
             counts += np.bincount(classes.ravel(), minlength=256)
             display_classes[dest] = classes[::stride, ::stride]
             for key, values in indices.items():
@@ -249,6 +281,9 @@ def measure_water(selection: Selection) -> dict:
         reads.timeout()
     area = abs(grid.determinant) / 1e6
     return dict(
+        **({"land": dict(usable_cells=usable_cells, positive_ndbi=positive, both_positive=overlap,
+                         paired=paired, different=different, vegetated=vegetated, threshold=GREEN_THRESHOLD,
+                         resolution_m=20, bands=["B02", "B03", "B04", "B08", "B11"])} if land else {}),
         search=search, cloud_percent=scene["properties"].get("eo:cloud_cover"),
         selection=selection.model_dump(mode="json", exclude_unset=True), bbox=bbox, scene_id=scene["id"],
         source=f"{SEARCH.removesuffix('/search')}/collections/sentinel-2-l2a/items/{scene['id']}",
@@ -258,6 +293,8 @@ def measure_water(selection: Selection) -> dict:
         grid=dict(epsg=epsg, transform=list(grid)[:6], shape=shape),
         **areas(analysis, *map(int, counts[1:4])), usable_km2=round(usable * area, 4),
         missing_km2=round((total - usable) * area, 4), coverage=usable / total,
+        water_share=int(counts[1]) / usable if analysis != "vegetation" else None,
+        green_share=int(counts[2]) / usable if analysis != "water" else None,
         usable_pixels=usable, square_pixels=total,
         downloaded_bytes=reads.downloaded, preview_stride=stride, images=images,
     )

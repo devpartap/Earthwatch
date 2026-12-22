@@ -1,5 +1,6 @@
 """Quarterly Sentinel-2 samples on a fixed square grid."""
 
+from base64 import b64encode
 from collections import defaultdict
 from itertools import combinations
 from datetime import UTC, date, datetime, timedelta
@@ -324,13 +325,21 @@ class History:
             else []
         )
         changes = {}
+        breakdown = {}
         if len(means) > 1:
             for q in quarters:
+                end = len(self.rows) - 4 + q
+                names = ("water", "green") if comparisons else (
+                    "green" if analysis == "vegetation" else "water",
+                )
+                breakdown[q + 1] = {
+                    name: self.change(common, self.masks[q][k], self.masks[end][k])
+                    for k, name in enumerate(names, 1)
+                }
                 first = matched[q]
-                last = matched[len(self.rows) - 4 + q]
+                last = matched[end]
                 changes[q + 1] = round(last - first, 4)
                 if comparisons:
-                    end = len(self.rows) - 4 + q
                     earlier = common & self.masks[q][1]
                     changed = earlier & self.masks[end][2]
                     n = int(np.bitwise_count(changed).sum())
@@ -342,6 +351,9 @@ class History:
         largest = max(map(abs, changes.values()), default=0)
         leaders = [q for q, delta in changes.items() if abs(delta) == largest]
         return {
+            "change": breakdown,
+            "frequency": self.frequency() if analysis != "vegetation" and self.masks else None,
+            "excluded_km2": (self.total - pixels) / 10000,
             "analysis": analysis,
             "green_threshold": GREEN_THRESHOLD if analysis != "water" else None,
             "comparisons": comparisons,
@@ -379,3 +391,49 @@ class History:
         image[pooled(earlier)] = (0, 160, 235)
         image[pooled(changed)] = (35, 175, 87)
         return png(image)
+
+    def change(self, common, before, after):
+        def cells(bits):
+            return np.unpackbits(bits, count=self.inside.size).reshape(self.inside.shape)
+
+        initial = int(np.bitwise_count(before & common).sum())
+        gain = cells(common & after & ~before)
+        loss = cells(common & before & ~after)
+        gained, lost = int(gain.sum()), int(loss.sum())
+        h, w = self.inside.shape
+        zones = {}
+        valid = cells(common)
+        for name, region in zip(("NW", "NE", "SW", "SE"), (
+            np.s_[:h//2, :w//2], np.s_[:h//2, w//2:],
+            np.s_[h//2:, :w//2], np.s_[h//2:, w//2:],
+        )):
+            shared = int(valid[region].sum())
+            total = int(self.inside[region].sum())
+            zones[name] = dict(
+                shared=shared, total=total,
+                net_km2=(int(gain[region].sum()) - int(loss[region].sum())) / 10000
+                if shared and shared * 5 >= total * 4 else None,
+            )
+        return dict(gain_km2=gained / 10000, loss_km2=lost / 10000,
+                    net_km2=(gained - lost) / 10000, zones=zones,
+                    relative=(gained - lost) / initial if initial else None)
+
+    def frequency(self):
+        # Sample the same grid centres every time. Keep gaps out of both counts.
+        step = (max(self.inside.shape) + 511) // 512
+        views = np.zeros_like(self.inside[::step, ::step], dtype=np.uint8)
+        hits = np.zeros_like(views)
+        for valid, water, *_ in self.masks.values():
+            for target, bits in ((views, valid), (hits, valid & water)):
+                target += np.unpackbits(bits, count=self.inside.size).reshape(self.inside.shape)[::step, ::step]
+        def shade(values):
+            image = np.empty((*views.shape, 3), dtype=np.uint8)
+            for channel, ends in enumerate(((244, 0), (235, 105), (213, 185))):
+                image[..., channel] = np.interp(values, [0, 1], ends)
+            image[views == 0] = (60, 65, 75)
+            return png(image)
+
+        return dict(samples=len(self.masks), stride=step,
+                    counts=b64encode(np.stack((hits, views), axis=-1)).decode(),
+                    water=shade(hits / np.maximum(views, 1)),
+                    views=shade(views / len(self.masks)))

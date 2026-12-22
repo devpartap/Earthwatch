@@ -70,3 +70,11 @@ A combined rerun read 55.8 MB and reproduced all eight water areas with no confl
 | 2024-04-09 | [S2A_43SDT_20240409_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_43SDT_20240409_0_L2A) | 0.9078 | 0.0519 |
 | 2024-09-16 | [S2A_43SDT_20240916_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_43SDT_20240916_0_L2A) | 0.6802 | 0.2718 |
 | 2024-11-20 | [S2B_43SDT_20241120_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_43SDT_20241120_0_L2A) | 0.7350 | 0.0791 |
+
+### Exploring the selected square
+
+Switch reports between km² and hectares. Single views show each class as a share of usable area. In a history, select a quarter to see gross gains, losses and net change from the first to last year on shared pixels. Expand the quadrant breakdown for local changes. In water and combined histories, open **Water frequency** and select a pixel to inspect detections and usable views across all selected observations. Large previews sample the grid at the displayed spacing.
+
+### Experimental B11 layers
+
+For a single observation, enable **Experimental B11 layers** before confirming the square. Compare MNDWI with NDWI at 20 m or inspect NDMI on provisional green cells. These exploratory signals need independent validation. Switch between NDBI, BSI and true colour to inspect possible confusion between built surfaces and exposed soil. Both indices use the same clear 20 m Sentinel-2 cells. The overlap count uses values above zero for both indices. Independent [seasonal validation](core/README.md#seasonal-land-index-checks) is pending, so EarthWatch reports no urban growth.
