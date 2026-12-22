@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import type { Map as LibreMap } from 'maplibre-gl'
+import type { Analysis } from '../composables/usePreflight'
+import type { Layer } from '../composables/useObservation'
 import type { Square } from '../utils/square'
 
-const { map, square, dimensions, name, credits } = defineProps<{
-  map: LibreMap, square: Square, dimensions: string, name: string, credits: string
+const { analysis, map, square, dimensions, name, credits } = defineProps<{
+  analysis: Analysis, map: LibreMap, square: Square, dimensions: string, name: string, credits: string
 }>()
 const emit = defineEmits<{ edit: [], reset: [], processing: [value: boolean] }>()
-const { day, result, pending, error, nearby, measure } = useObservation(square)
+const { day, result, pending, error, nearby, measure } = useObservation(square, analysis)
 const { layer, opacity, visible, status } = useObservationLayers(map, result)
-const layers = { rgb: 'True Colour', ndwi: 'NDWI', mask: 'Water Mask' }
+const layers: Partial<Record<Layer, string>> = {
+  rgb: 'True Colour',
+  ...(analysis !== 'vegetation' && { ndwi: 'NDWI' }),
+  ...(analysis !== 'water' && { ndvi: 'NDVI' }),
+  mask: analysis === 'water' ? 'Water Mask' : 'Cover Mask',
+}
 const today = new Date().toISOString().slice(0, 10)
 const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' })
 const percent = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 2, minimumFractionDigits: 2 })
@@ -37,7 +44,7 @@ function rerun(value: string) {
 
 function submitDate() {
   chat.remember(result.value)
-  currentQuestion.value = day.value ? `Measure water on ${day.value} UTC` : 'Find a recent clear view'
+  currentQuestion.value = day.value ? `Measure cover on ${day.value} UTC` : 'Find a recent clear view'
   rerun(day.value)
 }
 
@@ -58,7 +65,7 @@ function choose(key: keyof typeof layers) {
 watch([result, error], () => report.value?.refresh(), { flush: 'post' })
 onMounted(() => {
   const observation = chat.requested.value
-  if (!observation) currentQuestion.value = 'Find a recent clear water view'
+  if (!observation) currentQuestion.value = 'Find a recent clear view'
   rerun(!observation || observation === 'recent' ? '' : observation)
 })
 </script>
@@ -66,7 +73,7 @@ onMounted(() => {
 <template>
   <WaterPanel ref="report" :map="map" :square="square" :name="name">
     <template #subtitle>
-      {{ result ? formatDay(result.acquired) + ' · ' + (visible && opacity ? layers[layer] : 'Overlay hidden') : pending ? 'Measuring water…' : error ? 'Observation unavailable' : 'Single observation' }}
+      {{ result ? formatDay(result.acquired) + ' · ' + (visible && opacity ? layers[layer] : 'Overlay hidden') : pending ? 'Measuring cover…' : error ? 'Observation unavailable' : 'Single observation' }}
     </template>
     <details v-if="archive.length" class="mb-3">
       <summary class="cursor-pointer text-neutral">Earlier messages</summary>
@@ -76,11 +83,16 @@ onMounted(() => {
     <p class="text-xs text-teal-200 mb-2 font-semibold">EarthWatch</p>
     <div v-if="result" class="reveal">
       <div class="reading" role="status">
-        <div class="flex items-center gap-2 text-sm">
-          <svg viewBox="0 0 24 24"><path d="M12 2C9 7 5 11 5 15a7 7 0 0 0 14 0c0-4-4-8-7-13Z"/></svg>
-          Candidate open water
+        <div class="grid gap-2" :class="{ 'grid-cols-2': analysis === 'combined' }">
+          <div v-if="result.water_km2 != null" class="text-sky-200">Candidate water
+            <p class="text-xl font-medium text-white">{{ result.water_km2 }} km²</p>
+          </div>
+          <div v-if="result.green_km2 != null" class="text-emerald-200">Candidate green cover
+            <p class="text-xl font-medium text-white">{{ result.green_km2 }} km²</p>
+          </div>
         </div>
-        <div class="text-[36px] tracking-tight font-medium leading-tight mt-1 text-white">{{ result.water_km2 }} <span class="text-xl">km²</span></div>
+        <p v-if="analysis === 'combined'" class="mt-2">Water / green · {{ result.water_to_green?.toPrecision(3) ?? 'No green cover' }} · {{ result.unclear_km2 }} km² unclear</p>
+        <p v-if="result.green_threshold != null">Provisional NDVI &gt; {{ result.green_threshold }} · Greenness alone cannot identify forests or plant health.</p>
         <div class="track"><div :style="{ width: result.coverage * 100 + '%' }" /></div>
         <div class="flex justify-between gap-1 flex-wrap">
           <span>{{ percent.format(result.coverage) }} usable</span>
@@ -93,8 +105,10 @@ onMounted(() => {
       </div>
       <div :key="layer" class="legend reveal">
         <template v-if="layer === 'rgb'"><i class="rgb" />B04 · B03 · B02 <i />No data</template>
-        <template v-else-if="layer === 'mask'"><i style="background:#00a0eb"/>Water <i style="background:#f4ebd5"/>Other usable <i/>Excluded</template>
-        <template v-else>−1 <i class="ramp"/> 0 <i class="ramp blue"/> +1 <i/>Excluded</template>
+        <template v-else-if="layer === 'mask'"><template v-if="analysis !== 'vegetation'"><i style="background:#00a0eb"/>Water</template>
+          <template v-if="analysis !== 'water'"><i style="background:#23af57"/>Green</template>
+          <template v-if="analysis === 'combined'"><i style="background:#f5992f"/>Unclear</template> <i style="background:#f4ebd5"/>Other usable <i/>Excluded</template>
+        <template v-else>−1 <i class="ramp"/> 0 <i class="ramp" :class="layer === 'ndvi' ? 'green' : 'blue'"/> +1 <i/>Excluded</template>
       </div>
       <div class="flex items-center gap-2">
         <button class="tool" :aria-label="visible ? 'Hide layer' : 'Show layer'" :aria-pressed="visible" @click="visible = !visible">
@@ -108,6 +122,7 @@ onMounted(() => {
       </div>
       <p v-if="status === 'loading'" role="status">Aligning imagery…</p>
       <p v-if="status === 'failed'" role="alert">Overlay unavailable. Download the PNG to inspect it.</p>
+      <MapDownload :bytes="result.downloaded_bytes" />
       <p v-if="result.preview_stride > 1">Preview sampled every {{ result.preview_stride }} pixels. Counts use the full grid.</p>
     </div>
     <div class="summary">
@@ -135,7 +150,7 @@ onMounted(() => {
         </dl>
       </div>
       <div v-else class="flex gap-2 mt-3">
-        <button class="btn btn-primary rounded-full flex-1 h-11" :disabled="thinking">{{ day ? 'Measure water' : error ? 'Retry recent search' : 'Find a clear view' }}</button>
+        <button class="btn btn-primary rounded-full flex-1 h-11" :disabled="thinking">{{ day ? 'Measure cover' : error ? 'Retry recent search' : 'Find a clear view' }}</button>
         <button v-if="!day && !editingDate" class="chip" type="button" :disabled="thinking" @click="changeDate">Choose date</button>
         <button v-if="day" class="chip" type="button" :disabled="thinking" @click="day = ''; submitDate()">Last 3 months</button>
       </div>
@@ -143,14 +158,17 @@ onMounted(() => {
     <div v-if="result && !editingDate" class="text-[#c3c7cb] leading-relaxed">
       <p v-if="result.coverage < 0.5" class="mb-2 text-amber-100">Most of this square is unknown. This is a partial view.</p>
       <p class="mb-2">{{ selectionReason }}</p>
-      <p>The square may include nearby rivers, ponds and coastal water. Vegetation can hide water. Excluded pixels are unknown.</p>
+      <p>The square can include nearby features or miss parts of the named place. <template v-if="analysis !== 'vegetation'">Vegetation can hide water. </template>Excluded pixels are unknown.</p>
       <details class="mt-2">
         <summary class="py-2 cursor-pointer text-white font-medium">Technical details</summary>
         <div class="grid gap-2 reveal">
           <p>{{ result.acquired }}<br><a class="underline text-sky-200" :href="result.source" target="_blank" rel="noopener noreferrer">{{ result.scene_id }} ↗</a></p>
-          <p>{{ result.method }} · NDWI = (B03 − B08) / (B03 + B08). The provisional rule counts NDWI &gt; {{ result.threshold }}.</p>
-          <p>20 m scene classes {{ result.scl_classes.join(', ') }} aligned to the 10 m grid. Only valid green and near-infrared reflectances with a positive sum count. RGB can show clouds and shadows.</p>
-          <p>{{ result.water_pixels.toLocaleString() }} water pixels · {{ result.usable_pixels.toLocaleString() }} usable ({{ result.usable_km2 }} km²) · {{ result.square_pixels.toLocaleString() }} in the square.</p>
+          <p>{{ result.method }}</p>
+          <p v-if="analysis !== 'water'">NDWI = (B03 − B08) / (B03 + B08). The provisional rule counts NDWI &gt; {{ result.threshold }}.</p>
+          <p v-if="analysis !== 'water'">NDVI = (B08 − B04) / (B08 + B04). The provisional cutoff is {{ result.green_threshold }}.</p>
+          <p v-if="analysis === 'combined'">Pixels above both thresholds are unclear and excluded from both areas.</p>
+          <p>20 m scene classes {{ result.scl_classes.join(', ') }} aligned to the 10 m grid. Each requested index needs valid reflectances and a positive denominator. RGB can show clouds and shadows.</p>
+          <p>{{ result.usable_pixels.toLocaleString() }} usable ({{ result.usable_km2 }} km²) · {{ result.square_pixels.toLocaleString() }} in the square.</p>
           <p>EPSG:{{ result.grid.epsg }} · {{ result.grid.shape.join(' × ') }} pixels</p>
           <p>{{ result.attribution }}</p>
         </div>

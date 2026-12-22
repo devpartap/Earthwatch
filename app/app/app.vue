@@ -3,7 +3,7 @@ const question = ref('')
 const { submitted, scope, target, region, message, pending, investigate, reset: resetPreview } = usePreflight()
 const chat = createChat(submitted, computed(() => scope.value?.observation), investigate)
 provide(chatKey, chat)
-provide("annualWater", computed(() => scope.value?.metric === "Annual mean visible open-water area" ? scope.value : undefined))
+provide('scope', scope)
 const { busy, follow } = chat
 function reset() {
   chat.clear()
@@ -22,7 +22,7 @@ const loading = ref(true)
 const examples = [
   'How much open water is in Dal Lake?',
   'How green was Delhi in 2024?',
-  'Gir Forest water cover area',
+  'Compare water and vegetation in Dal Lake',
 ]
 const index = ref(0)
 const focused = ref(false)
@@ -68,7 +68,7 @@ function submit() {
         <div v-if="submitted" class="conversation text-sm" role="log" aria-label="Preview">
           <p class="truncate text-neutral" :title="submitted">{{ submitted }}</p>
           <p v-if="scope?.observation">{{ scope.metric }} · {{ scope.observation === 'recent' ? 'Last three months' : scope.observation }}</p>
-          <p v-else-if="scope">Proposed analysis · {{ scope.metric }} · {{ scope.first_year }}<template v-if="scope.last_year !== scope.first_year">–{{ scope.last_year }}</template> ({{ scope.quarters }} quarters)</p>
+          <p v-else-if="scope?.first_year != null">Proposed analysis · {{ scope.metric }} · {{ periodLabel(scope) }} ({{ scope.quarters }} quarters)</p>
           <template v-if="target">
             <p class="font-semibold">{{ target.name }} <span v-if="target.cached" class="font-normal">· Cached coordinates</span></p>
             <p v-if="target.attribution" class="text-xs text-neutral">{{ target.attribution }}</p>

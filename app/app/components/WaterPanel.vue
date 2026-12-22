@@ -43,7 +43,7 @@ onBeforeUnmount(() => { map.off('resize', frame) })
 </script>
 
 <template>
-  <section ref="panel" class="observation" aria-label="Water report">
+  <section ref="panel" class="observation" aria-label="Satellite report">
     <div class="flex items-center gap-2 px-4 py-3">
       <button class="flex-1 min-w-0 text-left" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
         <span class="block truncate text-base font-semibold" :title="name">{{ name }}</span>
@@ -109,10 +109,11 @@ main.active .composer:has(.observation) {
 .observation .layers { display: flex; gap: 2px; padding: 4px; border-radius: 99px; background: #fff1; margin: 14px 0 10px; }
 .observation .layers button { flex: 1; border-radius: inherit; min-height: 40px; font-weight: 550; transition: background .2s, color .2s; }
 .observation .layers [aria-pressed=true] { background: white; color: #080808; }
-.observation .legend { display: flex; align-items: center; justify-content: center; gap: 5px; margin-bottom: 8px; font-size: 11px; }
+.observation .legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; margin-bottom: 8px; font-size: 11px; }
 .legend i { width: 11px; height: 11px; background: #3c414b; border-radius: 3px; margin-left: 6px; }
 .legend .rgb { width: 30px; background: linear-gradient(90deg,#ff7169 33%,#77dba0 33% 66%,#60a5fa 66%); }
 .legend .ramp { width: 20%; background: linear-gradient(90deg,#914b14,#fffae6); margin: 0; }
+.legend .green { background: linear-gradient(90deg,#fffae6,#007832); }
 .legend .blue { background: linear-gradient(90deg,#fffae6,#0069b9); }
 @media (max-width: 799px) and (min-height: 521px), (orientation: portrait) and (max-width: 799px) {
   main.active .composer:has(.observation) { left: 50%; translate: -50% 0; width: min(430px,96vw); }

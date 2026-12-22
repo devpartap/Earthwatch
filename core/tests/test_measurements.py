@@ -266,3 +266,35 @@ def test_recent_shortlist_is_bounded_and_clouds_are_unknown(monkeypatch):
     with imagery.Reads() as reads, pytest.raises(imagery.Unavailable, match="No clear pixels"):
         measurements.recent_scene(reads, None, None, None, np.ones((2, 2), dtype=bool))
     assert band.call_count == 6
+
+
+def test_combined_shared_validity_and_conflicts():
+    classes, indices = measurements.classify(
+        np.array([2., 2, 2, 2, 2, 0, 2]), np.array([4, 5, 6, 4, 4, 4, 9]),
+        np.ones(7, bool), green=np.array([3., 1, 3, 1, np.nan, 1, 1]),
+        red=np.array([2., 1, 1, 2, 1, 0, 1]),
+    )
+    assert classes.tolist() == [1, 2, 3, 0, 255, 255, 255]
+    assert indices["ndvi"][1] == pytest.approx(1 / 3)
+    for index in indices.values():
+        assert np.isnan(index[4:]).all()
+    assert measurements.areas("combined", 1, 0, 2)["water_to_green"] is None
+
+
+@pytest.mark.parametrize("analysis", ["vegetation", "combined"])
+def test_green_observation(monkeypatch, analysis):
+    selection = dict(square, analysis=analysis)
+    shape = measurements.study_grid(measurements.Selection(**selection))[-1]
+    scene = dict(id="synthetic", properties={"datetime": "2024-05-14T03:00:00Z"})
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: scene)
+    values = dict(red=.1, nir=.3, green=.2, blue=.1, scl=4)
+    monkeypatch.setattr(measurements, "read_band", lambda r, s, key, *args: np.full(shape, values[key]))
+    result = client.post(url, json=selection).json()
+    assert result["green_km2"] == result["usable_km2"]
+    assert result["selection"] == selection
+    assert "ndvi" in result["images"]
+    assert ("ndwi" in result["images"]) == (analysis == "combined")
+    if analysis == "combined":
+        assert result["water_to_green"] == result["unclear_pixels"] == 0
+    else:
+        assert "water_km2" not in result

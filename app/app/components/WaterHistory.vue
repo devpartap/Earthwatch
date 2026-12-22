@@ -1,18 +1,24 @@
 <script setup lang="ts">
 import type { Map as LibreMap } from 'maplibre-gl'
+import type { Analysis, Period } from '../composables/usePreflight'
 import type { Square } from '../utils/square'
 
-const props = defineProps<{ map: LibreMap, credits: string, square: Square, years: { first_year: number, last_year: number }, name: string, dimensions: string }>()
+const props = defineProps<{ analysis: Analysis, map: LibreMap, credits: string, square: Square, years: Period, name: string, dimensions: string }>()
 const emit = defineEmits<{ edit: [], processing: [boolean] }>()
-type Row = { year: number, quarter: number, day?: string, scenes?: string[], pixels: number, water_km2?: number,
+const label = props.analysis === 'vegetation' ? 'Green cover' : 'Visible water'
+const indices = props.analysis === 'combined' ? 'NDWI + NDVI' : props.analysis === 'vegetation' ? 'NDVI' : 'NDWI'
+type Comparison = { green_km2: number, unclear_km2: number, water_to_green: number | null }
+type Row = { excluded?: Record<string, number>, screened_day?: string, year: number, quarter: number, day?: string, scenes?: string[], pixels: number, water_km2?: number, green_km2?: number, unclear_km2?: number, water_to_green?: number | null,
   rejected: { day: string, reason: string, scenes: string[], pixels?: number }[] }
-type Result = { type: 'complete', means: Record<string, number>, minima: number[], matched: Record<number, number>,
-  largest_change_quarter: number | null, quarter_change_km2: Record<number, number>, quarters: number[], common_pixels: number, verified: boolean, citations?: string[] }
-type Frame = Result | { type: 'started', rows: Row[], token: string, total: number, epsg: number }
-  | { type: 'quarter', row: Row } | { type: 'error', message: string, retryable?: boolean }
+type Result = { quarter_pixels: Record<number, number | null>, type: 'complete', analysis: Analysis, green_threshold?: number,
+  green_means: Record<string, number>, comparisons: Record<number, Comparison>, transitions: Record<number, { image: string, km2: number, share: number | null }>, means: Record<string, number>, minima: number[], matched: Record<number, number>,
+  mean_change_km2: number | null, largest_change_quarter: number | null, quarter_change_km2: Record<number, number>, quarters: number[], common_pixels: number, verified: boolean, citations?: string[] }
+type Frame = { downloaded_bytes?: number } & (Result | { type: 'started', rows: Row[], token: string, total: number, epsg: number }
+  | { type: 'quarter', row: Row } | { type: 'error', message: string, retryable?: boolean })
 const { apiBase } = useRuntimeConfig().public
 const rows = ref<Row[]>([])
 const result = ref<Result>()
+const downloaded = ref<number>()
 const total = ref(0)
 const epsg = ref(0)
 const running = ref(false)
@@ -28,15 +34,31 @@ const charts = computed(() => months.map((label, index) => ({
   label, quarter: index + 1,
   change: result.value?.quarter_change_km2[index + 1],
   samples: rows.value.flatMap((row, i) => row.quarter === index + 1
-    ? [{ ...row, area: result.value?.matched[i] }] : []),
+    ? [{ ...row, comparison: result.value?.comparisons[i], area: result.value?.matched[i] }] : []),
 })))
+function exclusions(row: Row) {
+  return Object.entries(row.excluded ?? {}).sort((a, b) => b[1] - a[1])
+    .map(([reason, count]) => count.toLocaleString() + ' ' + reason).join(', ')
+}
+
+function omission(q: number) {
+  const pixels = result.value?.quarter_pixels[q]
+  const samples = rows.value.filter(row => row.quarter === q)
+  const worst = samples.sort((a, b) => a.pixels - b.pixels)[0]
+  if (pixels == null && !worst?.excluded) return 'No usable observation in ' + samples.filter(row => !row.day).map(row => row.year).join(', ') + '.'
+  if (pixels != null && pixels * 5 >= total.value * 4) return 'Including this quarter would reduce shared coverage below 80%.'
+  const reason = worst && Object.entries(worst.excluded ?? {}).sort((a, b) => b[1] - a[1])[0]
+  const coverage = pixels == null ? 'No usable observation.' : (Math.floor(pixels * 1000 / total.value) / 10) + '% shared coverage, below 80%.'
+  return coverage + (reason && worst ? ' Main exclusion on ' + (worst.day ?? worst.screened_day) + ' was ' + reason[0] + '.' : '')
+}
 const report = useTemplateRef('report')
 const selected = ref(1)
+const transition = computed(() => result.value?.transitions[selected.value])
 const detail = computed(() => charts.value[selected.value - 1]!)
 watch(result, value => {
   selected.value = value?.largest_change_quarter ?? value?.quarters[0] ?? 1
-  report.value?.refresh()
-}, { flush: 'post' })
+})
+watch(result, () => report.value?.refresh(), { flush: 'post' })
 
 const colors = ['#7fffd5', '#ffbf85', '#8ccaff', '#d5adff', '#f997b2', '#e3e987']
 const x = (index: number) => 68 + index * 80
@@ -54,9 +76,18 @@ const series = computed(() => Object.entries(result.value?.means ?? {}).map(([ye
 }))
 const area = (value: number) => value.toLocaleString('en', { maximumSignificantDigits: 4 }) + ' km²'
 
+function rerun() {
+  resume = undefined
+  rows.value = []
+  result.value = undefined
+  downloaded.value = undefined
+  retryable.value = true
+  run()
+}
+
 async function run() {
   const { latitude, longitude, side_meters } = props.square
-  const { first_year, last_year } = props.years
+  const { first_year, last_year, endpoints_only } = props.years
   controller = new AbortController()
   const { signal } = controller
   running.value = true
@@ -65,11 +96,12 @@ async function run() {
   try {
     const response = await fetch(apiBase.replace(/\/$/, '') + '/api/v1/water-series', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
-      body: JSON.stringify({ latitude, longitude, side_meters, first_year, last_year, resume }),
+      body: JSON.stringify({ analysis: props.analysis, latitude, longitude, side_meters, first_year, last_year, endpoints_only, resume }),
     })
     if (!response.ok || !response.body) throw Error()
     for await (const event of readEvents(response.body, (s): Frame => JSON.parse(s))) {
       if (signal.aborted) return
+      if (event.downloaded_bytes != null) downloaded.value = event.downloaded_bytes
       if (event.type === 'started') {
         resume = event.token
         total.value = event.total
@@ -81,7 +113,8 @@ async function run() {
         message.value = event.message
         return
       }
-      else { result.value = event; return }
+      else if (event.analysis === props.analysis) { result.value = event; return }
+      else throw Error()
     }
     throw Error()
   } catch {
@@ -98,29 +131,53 @@ onBeforeUnmount(() => controller?.abort())
 <template>
   <WaterPanel ref="report" :map="map" :square="square" :name="name">
     <template #subtitle>
-      {{ years.first_year }}<template v-if="years.last_year !== years.first_year">–{{ years.last_year }}</template> · Quarterly NDWI
+      {{ periodLabel(years) }} · Quarterly {{ indices }}
     </template>
     <p class="bubble">{{ currentQuestion }}</p>
     <div class="text-xs text-teal-200 mb-2 font-semibold">EarthWatch</div>
+    <MapDownload :bytes="downloaded" />
     <div v-if="!result" class="flex justify-between items-center my-2 gap-2" role="status">
-      <span>{{ message || 'Checking Sentinel-2' }} · {{ rows.length }}/{{ 4 * (years.last_year - years.first_year + 1) }} quarters</span>
+      <span>{{ message || 'Checking Sentinel-2' }} · {{ rows.length }}/{{ years.quarters }} quarters</span>
       <button v-if="retryable" class="btn btn-sm rounded-full" @click="running ? controller?.abort() : run()">{{ running ? 'Cancel' : resume ? 'Resume' : 'Retry' }}</button>
     </div>
     <template v-else>
       <div class="text-sm leading-relaxed" role="status">
-        <p v-if="result.minima.length">
+        <div v-if="analysis === 'combined' && series.length">
+          <strong>{{ result.quarters.length === 4 ? 'Annual' : 'Matched quarter' }} averages in the selected square</strong>
+          <table class="w-full my-2 text-right tabular-nums">
+            <thead><tr><th class="text-left">Year</th><th class="text-sky-200">Water</th><th class="text-emerald-200">Green cover</th></tr></thead>
+            <tbody><tr v-for="line in series" :key="line.year">
+              <td class="text-left">{{ line.year }}</td><td>{{ area(line.mean) }}</td><td>{{ area(result.green_means[line.year]!) }}</td>
+            </tr></tbody>
+          </table>
+          <p>Select a quarter for the water-to-green ratio<span v-if="years.first_year !== years.last_year"> and transition map</span>.</p>
+        </div>
+        <p v-else-if="result.mean_change_km2 != null">
+          {{ result.quarters.length === 4 ? 'Annual mean' : 'Matched-quarter mean' }} {{ label.toLowerCase() }}
+          <template v-if="result.mean_change_km2 === 0">was unchanged</template>
+          <template v-else>{{ result.mean_change_km2 > 0 ? 'increased' : 'decreased' }} by <strong>{{ area(Math.abs(result.mean_change_km2)) }}</strong></template>
+          from {{ years.first_year }} to {{ years.last_year }} in your square.
+          <span v-if="result.quarters.length < 4">Only {{ result.quarters.map(q => 'Q' + q).join(', ') }} met the shared coverage requirement together.</span>
+        </p>
+        <p v-else-if="result.minima.length">
           <strong>{{ result.minima.join(' and ') }}</strong>
-          {{ result.minima.length > 1 ? 'tied for' : 'had' }} the lowest average visible water area in your square.
+          {{ result.minima.length > 1 ? 'tied for' : 'had' }} the lowest average {{ label.toLowerCase() }} area in your square.
           The four quarterly readings averaged <strong>{{ area(result.means[result.minima[0]!]!) }}</strong>.
         </p>
-        <p v-else-if="!result.quarters.length">No quarter had usable observations across all requested years.</p>
-        <p v-else-if="!Object.keys(result.means).length">I can’t compare water areas reliably. Less than 80% of the square was usable across the matched samples.</p>
-        <p v-else-if="result.quarters.length < 4">I could only compare {{ result.quarters.map(q => 'Q' + q).join(', ') }}. Missing observations prevent an annual ranking.</p>
+        <p v-else-if="!result.quarters.length">No quarter reached 80% shared coverage across the requested years.</p>
+        <p v-else-if="!Object.keys(result.means).length">I can’t compare areas reliably. Less than 80% of the square was usable across the matched samples.</p>
+        <p v-else-if="result.quarters.length < 4">I could only compare {{ result.quarters.map(q => 'Q' + q).join(', ') }}. Incomplete coverage prevents an annual ranking.</p>
         <p v-else>I measured four quarters in {{ years.first_year }}. I need another year to compare annual averages.</p>
       </div>
+      <p v-for="chart in charts.filter(c => !result?.quarters.includes(c.quarter))" :key="chart.quarter" class="mt-2 text-xs text-amber-100">
+        Q{{ chart.quarter }} ({{ chart.label }}) excluded. {{ omission(chart.quarter) }}
+      </p>
+      <PairMap v-if="years.endpoints_only && resume && series.length" :map="map" :token="resume"
+        :quarter="selected" :days="result.quarters.includes(selected) ? detail.samples.map(s => s.day!) : []"
+        :analysis="analysis" @download="downloaded = $event" @rerun="rerun" />
       <figure v-if="series.length" class="reveal mt-3">
         <figcaption class="flex justify-between items-baseline">
-          <strong class="text-sm">Visible water · km²</strong>
+          <strong class="text-sm">{{ label }} · km²</strong>
           <span class="text-neutral">{{ result.quarters.length === 4 ? 'Annual' : 'Matched quarter' }} averages</span>
         </figcaption>
         <div class="flex gap-x-4 gap-y-1 flex-wrap my-2">
@@ -152,23 +209,35 @@ onBeforeUnmount(() => controller?.abort())
         </div>
         <div class="summary" aria-live="polite">
           <template v-if="result.quarters.includes(selected)">
-            <p v-if="detail.change === 0">Visible water covered the same area in Q{{ selected }} of {{ years.first_year }} and {{ years.last_year }}.</p>
+            <p v-if="detail.change === 0">{{ label }} was unchanged in area in Q{{ selected }} of {{ years.first_year }} and {{ years.last_year }}.</p>
             <p v-else-if="detail.change != null" class="text-sm text-white">
               <template v-if="selected === result.largest_change_quarter">{{ detail.label }} showed the biggest change.</template>
-              In Q{{ selected }}, water covered <strong>{{ area(Math.abs(detail.change)) }} {{ detail.change > 0 ? 'more' : 'less' }}</strong>
+              In Q{{ selected }}, {{ analysis === 'vegetation' ? 'vegetation' : 'visible water' }} covered <strong>{{ area(Math.abs(detail.change)) }} {{ detail.change > 0 ? 'more' : 'less' }}</strong>
               in {{ years.last_year }} than in {{ years.first_year }}.
             </p>
-            <div v-for="sample in detail.samples" :key="sample.year" class="flex justify-between">
-              <span>{{ sample.day }}</span><strong>{{ area(sample.area!) }}</strong>
+            <div v-for="sample in detail.samples" :key="sample.year" class="mt-2">
+              <div class="flex justify-between"><span>{{ sample.day }}</span><strong>{{ area(sample.area!) }} {{ label.toLowerCase() }}</strong></div>
+              <template v-if="sample.comparison">
+                <p class="text-emerald-200">{{ area(sample.comparison.green_km2) }} green · {{ area(sample.comparison.unclear_km2) }} unclear</p>
+                <p>Water / green · {{ sample.comparison.water_to_green?.toPrecision(3) ?? 'No green cover' }}</p>
+              </template>
+            </div>
+            <div v-if="transition" class="mt-3 border-t border-white/15 pt-3">
+              <strong>Water to green cover · Q{{ selected }}</strong>
+              <p>{{ years.first_year }} → {{ years.last_year }} · {{ area(transition.km2) }} · {{ transition.share == null ? 'No earlier water' : (transition.share * 100).toLocaleString('en', { maximumSignificantDigits: 3 }) + '% of earlier water' }}</p>
+              <img class="w-full my-2 rounded-lg" :src="transition.image" alt="North-up water to vegetation transition in the selected square">
+              <p>Green marks transitions, blue other earlier water, cream other shared cells and grey excluded areas. North is up. Small changes are enlarged for visibility.</p>
             </div>
           </template>
-          <p v-else>Q{{ selected }} was excluded from every average. No usable observation in {{ detail.samples.filter(s => !s.day).map(s => s.year).join(', ') }}.</p>
+          <p v-else>Q{{ selected }} was excluded from every average. {{ omission(selected) }}</p>
         </div>
       </figure>
       <p class="my-3 text-white/70">
         <template v-if="series.length">Each point uses one Sentinel-2 observation and the same usable pixels.</template>
-        The square may include nearby water or miss parts of the water body.
-        These provisional NDWI estimates can’t establish drought or water volume.
+        The square may include nearby features or miss parts of the named place.
+        <template v-if="analysis !== 'water'">Provisional NDVI &gt; {{ result.green_threshold }}. Greenness cannot establish forest loss or plant health.</template>
+        <template v-if="analysis !== 'vegetation'">These provisional estimates can’t establish drought or water volume.</template>
+        <template v-if="analysis === 'combined'">Pixels meeting both rules count only as unclear. Vegetation may hide water.</template>
       </p>
     </template>
     <button class="chip" @click="emit('edit')">Edit area</button>
@@ -177,10 +246,14 @@ onBeforeUnmount(() => controller?.abort())
       <p class="text-xs mt-2">Selected square · {{ dimensions }}</p>
       <p v-if="result" class="text-xs">{{ result.common_pixels }} / {{ total }} shared pixels · {{ result.verified ? 'Model finding verified against Python' : 'Python comparison' }} {{ result.citations?.join(' · ') }}</p>
       <p v-for="line in series" :key="line.year">{{ line.year }} mean · {{ line.mean }} km²</p>
-      <p class="text-xs my-2">Candidate water · NDWI &gt; 0, SCL 4–6 · 10 m · EPSG {{ epsg || '…' }}. Seasonal threshold unvalidated. At least 80% shared coverage required.</p>
+      <p class="text-xs my-2"><span v-if="analysis !== 'vegetation'">Water · NDWI (B03, B08) &gt; 0. </span><span v-if="analysis !== 'water'">Green · NDVI (B08, B04) &gt; {{ result?.green_threshold ?? 'provisional cutoff' }}. </span>SCL 4–6 · 10 m · EPSG {{ epsg || '…' }}. Seasonal threshold unvalidated. At least 80% shared coverage required.</p>
       <details v-for="(row,i) in rows" :key="i" class="border-t border-white/15 py-1 text-xs break-all">
         <summary class="cursor-pointer tabular-nums">{{ row.year }} Q{{ row.quarter }} · {{ row.day || 'Gap' }} · {{ result?.matched[i] != null ? result.matched[i] + ' km² matched' : row.pixels + ' usable pixels' }}</summary>
-        <p>{{ row.pixels }} / {{ total }} usable · {{ row.water_km2 ?? '—' }} km² before matching</p>
+        <p>{{ row.pixels }} / {{ total }} usable · before matching
+          <span v-if="row.water_km2 != null"> · {{ row.water_km2 }} km² water</span>
+          <span v-if="row.green_km2 != null"> · {{ row.green_km2 }} km² green</span>
+          <span v-if="row.unclear_km2 != null"> · {{ row.unclear_km2 }} km² unclear · water / green {{ row.water_to_green?.toPrecision(3) ?? 'undefined' }}</span></p>
+        <p v-if="exclusions(row)">Excluded cells on {{ row.day ?? row.screened_day }} · {{ exclusions(row) }}</p>
         <a v-for="scene in row.scenes" :key="scene" class="block text-sky-200 underline" target="_blank" rel="noopener noreferrer"
           :href="'https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/' + encodeURIComponent(scene)">{{ scene }}</a>
         <details v-if="row.rejected.length"><summary class="cursor-pointer">{{ row.rejected.length }} rejected</summary>

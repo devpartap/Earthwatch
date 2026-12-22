@@ -42,7 +42,7 @@ Send a question (1–500 trimmed characters) and optionally `"include_region": t
 
 | Type | Meaning |
 | --- | --- |
-| `scope_checked` | Metric with `observation` (recent or YYYY-MM-DD) for single water views, or inclusive first_year, last_year and quarters for annual previews |
+| `scope_checked` | Metric and `analysis` with `observation` (recent or YYYY-MM-DD) for single views, or inclusive first_year, last_year and quarters for annual previews |
 | `location_resolved` | Camera target with name, latitude and longitude in decimal degrees. Nominatim results also have `attribution` and `cached` |
 | `region_suggested` | Only when requested. Editable square with centre, edge length and bounds |
 | `preview_complete` | Terminal message explaining the limits of this preview |
@@ -58,7 +58,7 @@ Start the flight on `location_resolved`. For new places reuse the search bounds.
 
 For a valid body that cannot start a preview, the response is JSON with `type: "unsupported"` and a user-facing `message`. HTTP 422 covers scope, date and location refusals, 429 indicates local quota exhaustion, 503 indicates configuration or provider failure and 500 indicates unexpected errors.
 
-Ask about visible water area or green vegetation cover in one lake, reservoir, city, district, forest or park. “Gir Forest water cover area” starts a recent search after square confirmation. A single explicit date also bypasses quarterly checks. Minimum-year and change questions default to 2021 through the last complete year. Green cover is proposed as an NDVI proxy. Greenness alone cannot establish forest loss.
+Ask about visible water area or green vegetation cover in one lake, reservoir, city, district, forest or park. “Gir Forest water cover area” starts a recent search after square confirmation. A single explicit date also bypasses quarterly checks. Minimum-year and change questions default to 2021 through the last complete year. Green cover uses provisional NDVI > 0.3. Greenness alone cannot establish forest loss.
 
 For annual previews choose up to six consecutive complete calendar years (24 quarters). The [Earth Search Sentinel-2 L2A collection](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a) starts in June 2015, so the first eligible full year is 2016. Actual availability varies by place. The server sends the resolved point and dates to [Earth Search](src/catalogue.py) and checks scene timestamps for every requested quarter. A missing quarter returns 422. A failed or inconclusive search returns 503. Searches are limited to four pages of 1,000 records within six seconds. No image pixels are downloaded. The point check cannot establish clear views or coverage of the whole area.
 
@@ -101,7 +101,7 @@ Run the **EarthWatch API** PyCharm configuration or the Uvicorn command above. F
 
 ## One water observation
 
-Confirming a square runs a single water query automatically. Omit `day` for a recent search. Supply `day` to require an exact UTC date. To exercise the same path without a model key, start the API and run the following command.
+For single views and quarterly histories, set `analysis` to `water` (default), `vegetation` or `combined`. See [analysis selection](../plan/runtime.md#analysis-selection) for fields and [the method](../plan/analysis.md#quarterly-square-history) for exclusions. The example below uses water. Omit `day` for a recent search. Supply `day` to require an exact UTC date. To exercise the same path without a model key, start the API and run the following command.
 
 ```sh
 curl -sS http://127.0.0.1:8000/api/v1/observations \
@@ -135,4 +135,4 @@ These 10 km squares use the provisional NDWI > 0 rule. These observations measur
 | Bhatsa (19.548, 73.431), recent search on 22 December 2026 | [S2C_43QCB_20261212_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2C_43QCB_20261212_0_L2A) | 18.4792 km² | 99.96% |
 | Vembanad (9.6, 76.4), recent search on 22 December 2026 | [S2C_43PFL_20261123_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2C_43PFL_20261123_0_L2A) | 57.1317 km² | 95.52% |
 
-The original Bhatsa script uses a snapped UTM square and also requires valid red and blue values. The API clips to the map square and uses only the NDWI bands for reflectance validity, so small differences are expected. Contains modified Copernicus Sentinel data (2024, 2026) via Earth Search.
+The original Bhatsa script uses a snapped UTM square and also requires valid red and blue values. The water-only API clips to the map square and uses only the NDWI bands for reflectance validity, so small differences are expected. Contains modified Copernicus Sentinel data (2024, 2026) via Earth Search.

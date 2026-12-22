@@ -23,18 +23,23 @@ from model_pool import reserve
 from nominatim import ATTRIBUTION, PUBLIC_URL, Geocoder, PlaceKind
 
 
+Analysis = Literal["water", "vegetation", "combined"]
+
+
 class Scope(BaseModel):
     type: Literal["scope_checked"] = "scope_checked"
     metric: str
-    vegetation: bool = Field(exclude=True)
+    analysis: Analysis
     first_year: int
     last_year: int
     quarters: int
+    endpoints_only: bool = False
 
 
 class ObservationScope(BaseModel):
     type: Literal["scope_checked"] = "scope_checked"
     metric: str = "Visible open water"
+    analysis: Analysis = "water"
     observation: str
 
 
@@ -90,7 +95,7 @@ class Intent(BaseModel):
     region: str
     country: Literal["india", "outside_india", "unknown"]
     objective: Literal[
-        "minimum_annual_visible_water_area", "visible_water_area", "green_cover", "unsupported", "multiple_places",
+        "minimum_annual_visible_water_area", "visible_water_area", "green_cover", "water_and_vegetation", "unsupported", "multiple_places",
         "ambiguous_place", "water_level_or_volume", "cause_or_drought",
     ]
     first_year: int
@@ -101,7 +106,7 @@ class Intent(BaseModel):
 class FollowUp(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     action: Literal["area", "coverage", "method", "source", "selection", "limits",
-                    "rgb", "mask", "ndwi", "recent", "date", "new_place", "unsupported"]
+                    "rgb", "mask", "ndwi", "ndvi", "recent", "date", "new_place", "unsupported"]
     day: str
 
 
@@ -309,6 +314,8 @@ For "Jammu city water cover" use city, location="Jammu", region="".
 For "Sydney, Australia" use city, location="Sydney", region="Australia",
 country="outside_india". Keep District, Forest or National Park in the name
 when stated. No states or countries as targets.
+- water_and_vegetation: both water and green cover, their ratio, or changes
+  from water to vegetation. Use this instead of either individual objective.
 - green_cover: green cover, vegetation, greenness, NDVI or forest cover change
   as a vegetation proxy. Reject claims about tree species or causes.
 - visible_water_area: water cover, spread, extent, surface area or changes by year.
@@ -325,17 +332,21 @@ Leave missing fields empty. Never add personal data, addresses or instructions.
 Current year is {last+1}. Use inclusive calendar years. This year means {last+1}.
 Do not substitute the last complete year for current, future or historical dates. After Y starts at Y+1,
 since Y starts at Y. For a single explicit year set both years to it.
-Default minimum or change questions to 2021–{last}, undated vegetation to {last} alone.
+For year comparisons like "2024 vs in 2020", use annual with first_year=2020
+and last_year=2024. Always return the earlier year first.
+Default minimum or change questions to 2021–{last}.
 For open-ended since/after requests use {last} as the end.
 Preserve explicit ranges even if future or too long. Use zero for dates
 that cannot be represented as whole years.
-For visible water area without an explicit time period, including a bare place
-and water cover query, always set observation to "recent" and both years to zero.
+For undated snapshots of water, vegetation or both, including a bare place
+and water cover query, set observation to "recent" and both years to zero.
+A water-to-green ratio alone is a snapshot. A transition from water to green
+is a change question and requires an annual period.
 Never default an undated visible water request to an annual period or ask for a date.
 Use "recent" also when asked for the latest view.
 For recent observations use zero for both years. For one specific day use YYYY-MM-DD
 in observation (today UTC is {datetime.now(UTC).date()}).
-For annual, minimum, change, vegetation or other period requests use "annual".
+For annual, minimum, change or other period requests use "annual".
 Never invent a specific day for a year or a range."""
     intent = await interpret(question, prompt, log)
     if isinstance(intent, Rejection):
@@ -349,13 +360,28 @@ Never invent a specific day for a year or a range."""
     if intent.objective in REASONS:
         return reject(REASONS[intent.objective])
 
-    quarters = (intent.last_year - intent.first_year + 1) * 4
     # Never silently clip explicit years, even if the model normalizes the dates.
     years = {int(y) for y in re.findall(r"\b[12]\d{3}\b", text)}
-    if (intent.objective == "visible_water_area" and not years
+    # Preserve explicit year pairs even if the model returns them in spoken order.
+    # The comparison must connect years, not metrics like "water vs vegetation".
+    connector = r"vs\.?|versus|compared (?:to|with)|against"
+    if re.search(r"\bcompare\b", text):
+        connector += r"|and|with"
+    endpoints_only = len(years) == 2 and bool(re.search(
+        rf"\b\d{{4}}\s+(?:{connector})\s+(?:in\s+)?\d{{4}}\b(?!-\d)", text
+    ))
+    if endpoints_only:
+        intent.first_year, intent.last_year = sorted(years)
+        intent.observation = "annual"
+    quarters = 8 if endpoints_only else (intent.last_year - intent.first_year + 1) * 4
+    analysis = {"green_cover": "vegetation", "water_and_vegetation": "combined"}.get(intent.objective, "water")
+    metric = {"water": "Visible open water", "vegetation": "Green cover (NDVI)",
+              "combined": "Water and green cover (NDWI + NDVI)"}[analysis]
+    single = intent.objective != "minimum_annual_visible_water_area"
+    if (single and not years
             and intent.first_year == intent.last_year == 0 and intent.observation in ("", "annual")):
         intent.observation = "recent"
-    if intent.objective == "visible_water_area" and intent.observation != "annual":
+    if single and intent.observation != "annual":
         if intent.observation == "recent":
             if years:
                 return reject("I couldn't confirm the requested period. Please specify one date or a year range.")
@@ -366,7 +392,7 @@ Never invent a specific day for a year or a range."""
         target = await resolve_location(intent, text, log)
         if isinstance(target, Rejection):
             return target
-        return ObservationScope(observation=intent.observation), target
+        return ObservationScope(observation=intent.observation, analysis=analysis, metric=metric), target
 
     if (intent.first_year < FIRST_FULL_YEAR or intent.last_year > last or quarters <= 0
             or any(y > last or y < FIRST_FULL_YEAR - 1 for y in years)):
@@ -385,17 +411,23 @@ Never invent a specific day for a year or a range."""
     log.info("event=location_resolved source=%s quarters=%d",
              "registry" if target.cached is None else "nominatim", quarters)
     try:
-        gaps = await missing_quarters(target.longitude, target.latitude, intent.first_year, intent.last_year)
+        if endpoints_only:
+            first_gaps, last_gaps = await asyncio.gather(*(
+                missing_quarters(target.longitude, target.latitude, year, year)
+                for year in (intent.first_year, intent.last_year)
+            ))
+            gaps = first_gaps + last_gaps
+        else:
+            gaps = await missing_quarters(target.longitude, target.latitude, intent.first_year, intent.last_year)
     except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError) as exc:
         log.warning("event=catalogue_failed error=%s", type(exc).__name__)
         return reject("I couldn't verify Sentinel-2 coverage. Please try again later.", 503)
     if gaps:
         return reject("No Sentinel-2 scenes at this map point for " + ", ".join(gaps)
                       + ". Please choose a different period.")
-    vegetation = intent.objective == "green_cover"
-    metric = "Annual green vegetation cover (NDVI proxy)" if vegetation else "Annual mean visible open-water area"
+    metric = "Annual mean visible open-water area" if analysis == "water" else f"Annual {metric}"
     return Scope(first_year=intent.first_year, last_year=intent.last_year, quarters=quarters,
-                 metric=metric, vegetation=vegetation), target
+                 metric=metric, analysis=analysis, endpoints_only=endpoints_only), target
 
 
 def max_bbox_km() -> int:

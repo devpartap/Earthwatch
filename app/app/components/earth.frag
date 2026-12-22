@@ -1,6 +1,7 @@
 #version 300 es
 precision highp float;
-uniform sampler2D surfaceMap, cloudMap;
+uniform sampler2D surfaceMap, cloudMap, nightMap;
+uniform bool showCityLights;
 uniform vec2 rotation;
 uniform float size, radius;
 uniform vec3 daylight;
@@ -35,5 +36,11 @@ void main() {
   float diffuse = pow(max(0.,lightAngle),.54);
   float rim = pow(1.-z,3.)*.32 + pow(1.-z,12.)*.7;
   vec3 brightness = albedo*(.15+.80*diffuse)*shade + (rim+halo)*lit;
+  if (showCityLights) {
+    // Suppress the night map's blue background and fade city lights at dawn.
+    float lights = max(texture(nightMap, uv).r - .065, 0.);
+    float night = 1. - smoothstep(-.22, .06, lightAngle);
+    brightness += vec3(1., .76, .44) * pow(lights, .68) * night * (1. - .65*clouds);
+  }
   pixel = vec4(mix(atmosphere, min(daylight*brightness, vec3(1.)), coverage), 1.);
 }

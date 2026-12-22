@@ -1,6 +1,8 @@
 import type { Square } from '../utils/square'
 
-export type Layer = 'rgb' | 'ndwi' | 'mask'
+import type { Analysis } from './usePreflight'
+
+export type Layer = 'ndvi' | 'rgb' | 'ndwi' | 'mask'
 export interface Observation {
   selection: Omit<Square, 'bounds'> & { day: string }
   bbox: [number, number, number, number]
@@ -19,17 +21,22 @@ export interface Observation {
   threshold: number
   scl_classes: number[]
   coverage: number
-  water_km2: number
+  water_km2?: number
+  green_km2?: number
+  green_threshold?: number
+  unclear_km2?: number
+  water_to_green?: number | null
   usable_km2: number
   missing_km2: number
-  water_pixels: number
+  water_pixels?: number
   usable_pixels: number
   square_pixels: number
+  downloaded_bytes: number
   preview_stride: number
-  images: Record<Layer, string>
+  images: Record<'rgb' | 'mask', string> & Partial<Record<'ndwi' | 'ndvi', string>>
 }
 
-export function useObservation(square: Square) {
+export function useObservation(square: Square, analysis: Analysis) {
   const { apiBase } = useRuntimeConfig().public
   const day = ref('')
   const result = shallowRef<Observation>()
@@ -58,7 +65,7 @@ export function useObservation(square: Square) {
     active = controller
     pending.value = true
     const { latitude, longitude, side_meters } = square
-    const request = { latitude, longitude, side_meters, ...(day.value ? { day: day.value } : {}) }
+    const request = { analysis, latitude, longitude, side_meters, ...(day.value ? { day: day.value } : {}) }
     try {
       const response = await fetch(`${apiBase.replace(/\/$/, '')}/api/v1/observations`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -76,9 +83,13 @@ export function useObservation(square: Square) {
       if (Object.entries(request).some(([key, value]) => data?.selection?.[key] !== value)
         || !/^\d{4}-\d{2}-\d{2}$/.test(data.selection.day)
         || (!request.day && !(data.search?.start <= data.selection.day && data.selection.day <= data.search?.end))
-        || !data.acquired?.startsWith(data.selection.day) || !Number.isFinite(data.water_km2)
+        || !data.acquired?.startsWith(data.selection.day)
+        || (analysis !== 'vegetation' && !Number.isFinite(data.water_km2))
+        || (analysis !== 'water' && !Number.isFinite(data.green_km2))
+        || (analysis === 'combined' && (!Number.isFinite(data.unclear_km2)
+          || !(data.water_to_green === null || Number.isFinite(data.water_to_green))))
         || !Number.isFinite(data.coverage) || !Number.isFinite(data.missing_km2)
-        || !['mask', 'ndwi', 'rgb'].every(key => data.images?.[key]?.startsWith('data:image/png;base64,'))) {
+        || !['mask', 'rgb', ...(analysis !== 'water' ? ['ndvi'] : []), ...(analysis !== 'vegetation' ? ['ndwi'] : [])].every(key => data.images?.[key]?.startsWith('data:image/png;base64,'))) {
         error.value = 'The response could not be matched to this observation. Please retry.'
         return
       }

@@ -1,8 +1,21 @@
 const log = logger.withTag('preflight')
 
-type Scope = { type: 'scope_checked', metric: string } & (
+export type Analysis = 'water' | 'vegetation' | 'combined'
+export interface Period {
+  first_year: number
+  last_year: number
+  endpoints_only: boolean
+  quarters: number
+}
+
+export function periodLabel({ first_year, last_year, endpoints_only }: Period) {
+  if (first_year === last_year) return String(first_year)
+  return first_year + (endpoints_only ? ' vs ' : '–') + last_year
+}
+
+export type Scope = { analysis: Analysis, type: 'scope_checked', metric: string } & (
   | { observation: string, first_year?: never, last_year?: never, quarters?: never }
-  | { observation?: never, first_year: number, last_year: number, quarters: number }
+  | ({ observation?: never } & Period)
 )
 
 export interface MapTarget {
@@ -37,11 +50,13 @@ function parseEvent(data: string): PreflightEvent {
   const event = JSON.parse(data)
   switch (event?.type) {
     case 'scope_checked':
+      if (!['water', 'vegetation', 'combined'].includes(event.analysis)) break
       if (typeof event.metric !== 'string' || !event.metric.trim()) break
       if (event.observation === 'recent' || /^\d{4}-\d{2}-\d{2}$/.test(event.observation)) return event
       if (event.observation === undefined && Number.isInteger(event.first_year) && Number.isInteger(event.last_year)
         && event.first_year <= event.last_year
-        && Number.isInteger(event.quarters) && event.quarters > 0) return event
+        && typeof event.endpoints_only === 'boolean'
+        && event.quarters === (event.endpoints_only ? 8 : 4 * (event.last_year - event.first_year + 1))) return event
       break
     case 'location_resolved':
       if (typeof event.name === 'string' && event.name.trim()

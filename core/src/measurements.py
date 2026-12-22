@@ -1,4 +1,4 @@
-"""One recent or exact-date, square-scoped Sentinel-2 open-water observation."""
+"""One recent or exact-date, square-scoped Sentinel-2 surface observation."""
 
 from base64 import b64encode
 from calendar import monthrange
@@ -19,7 +19,7 @@ from rasterio.warp import transform_geom
 from catalogue import FIRST_FULL_YEAR, SEARCH
 from imagery import MAX_BYTES, Reads, Unavailable, covering_scenes, find_scene, read_band
 from indices import normalized_difference
-from preflight import india_only_enabled, max_bbox_km, metres_per_degree, square_bounds
+from preflight import Analysis, india_only_enabled, max_bbox_km, metres_per_degree, square_bounds
 
 
 class Selection(BaseModel):
@@ -28,6 +28,7 @@ class Selection(BaseModel):
     longitude: float = Field(ge=-180, le=180)
     side_meters: int = Field(strict=True, ge=10)
     day: date | None = None
+    analysis: Analysis = "water"
 
 
 @cache
@@ -101,22 +102,58 @@ def png(colors):
     return "data:image/png;base64," + b64encode(output.getvalue()).decode()
 
 
-def previews(index, inside, rgb):
-    # The arrays here are sampled for display only. Grey marks excluded cells.
-    usable = np.isfinite(index)
-    mask = np.full((*index.shape, 3), (60, 65, 75), dtype=np.uint8)
-    mask[usable] = (244, 235, 213)
-    mask[index > 0] = (0, 160, 235)
-    values = np.clip(np.nan_to_num(index), -1, 1)
-    heat = np.empty_like(mask)
-    for channel, ramp in enumerate(((145, 255, 0), (75, 250, 105), (20, 230, 185))):
-        heat[:, :, channel] = np.interp(values, [-1, 0, 1], ramp)
-    heat[~usable] = (60, 65, 75)
+GREEN_THRESHOLD = 0.3
+
+
+def classify(nir, scl, inside, green=None, red=None):
+    """0 other, 1 water, 2 green, 3 conflicting, 255 excluded."""
+    indices = {}
+    classes = np.zeros(inside.shape, dtype="uint8")
+    valid = inside & (scl >= 4) & (scl <= 6) & np.isfinite(nir)
+    if green is not None:
+        indices["ndwi"] = water_index(green, nir, scl, inside)
+        valid &= np.isfinite(indices["ndwi"])
+        classes[indices["ndwi"] > 0] = 1
+    if red is not None:
+        indices["ndvi"] = normalized_difference(nir, red, valid & np.isfinite(red))
+        valid &= np.isfinite(indices["ndvi"])
+        classes[indices["ndvi"] > GREEN_THRESHOLD] += 2
+    classes[~valid] = 255
+    for index in indices.values():
+        index[~valid] = np.nan
+    return classes, indices
+
+
+def areas(analysis, water, green, unclear):
+    result = {}
+    if analysis != "vegetation":
+        result.update(water_pixels=water, water_km2=water / 10000)
+    if analysis != "water":
+        result.update(green_pixels=green, green_km2=green / 10000)
+    if analysis == "combined":
+        result.update(unclear_pixels=unclear, unclear_km2=unclear / 10000,
+                      water_to_green=water / green if green else None)
+    return result
+
+
+def previews(indices, classes, inside, rgb):
+    mask = np.full((*classes.shape, 3), (60, 65, 75), dtype=np.uint8)
+    for code, color in enumerate(((244, 235, 213), (0, 160, 235), (35, 175, 87), (245, 153, 47))):
+        mask[classes == code] = color
+    images = {"mask": png(mask)}
+    for key, index in indices.items():
+        values = np.clip(np.nan_to_num(index), -1, 1)
+        heat = np.empty_like(mask)
+        high = (0, 105, 185) if key == "ndwi" else (0, 120, 50)
+        for channel, ramp in enumerate(zip((145, 75, 20), (255, 250, 230), high)):
+            heat[:, :, channel] = np.interp(values, [-1, 0, 1], ramp)
+        heat[~np.isfinite(index)] = (60, 65, 75)
+        images[key] = png(heat)
     image = np.stack(rgb, axis=-1)
     missing = ~inside | ~np.isfinite(image).all(axis=-1)
     image = (np.clip(np.nan_to_num(image) / 0.3, 0, 1) * 255).astype("uint8")
     image[missing] = (60, 65, 75)
-    return dict(rgb=png(image), ndwi=png(heat), mask=png(mask))
+    return dict(rgb=png(image), **images)
 
 
 def recent_start(end: date) -> date:
@@ -176,38 +213,51 @@ def measure_water(selection: Selection) -> dict:
 
         if not np.any(inside & (scl >= 4) & (scl <= 6)):
             raise Unavailable("No clear pixels in the selected square. Try another date.")
-        green = band("green")
-        # Reuse the NIR allocation for NDWI. Bound arithmetic temporaries on large windows.
-        index = band("nir")
-        for start in range(0, shape[0], 512):
-            rows = slice(start, start + 512)
-            index[rows] = water_index(green[rows], index[rows], scl[rows], inside[rows])
-        del scl
-        usable = int(np.isfinite(index).sum())
+        analysis = selection.analysis
+        stride = ceil(max(shape) / 1024)
+        display_inside = inside[::stride, ::stride]
+        display_classes = np.empty(display_inside.shape, dtype="uint8")
+        display_indices = {}
+        visible = {}
+        rgb = []
+        for name in ("red", "green", "blue"):
+            values = band(name)
+            rgb.append(values[::stride, ::stride].copy())
+            if (name == "red" and analysis != "water") or (name == "green" and analysis != "vegetation"):
+                visible[name] = values
+            del values
+        nir = band("nir")
+        counts = np.zeros(256, dtype=np.int64)
+        # Align processing blocks to preview rows. Counts always use every cell.
+        block = (512 // stride) * stride
+        for start in range(0, shape[0], block):
+            rows = slice(start, start + block)
+            dest = slice(start // stride, (start + block) // stride)
+            classes, indices = classify(nir[rows], scl[rows], inside[rows],
+                                        **{k: v[rows] for k, v in visible.items()})
+            counts += np.bincount(classes.ravel(), minlength=256)
+            display_classes[dest] = classes[::stride, ::stride]
+            for key, values in indices.items():
+                if key not in display_indices:
+                    display_indices[key] = np.empty(display_inside.shape, dtype="float32")
+                display_indices[key][dest] = values[::stride, ::stride]
+        usable = int(counts[:4].sum())
         if not usable:
             raise Unavailable("No usable reflectance in the selected square. Try another date.")
-        stride = ceil(max(shape) / 1024)
-
-        def sample(array):
-            return array[::stride, ::stride].copy()
-
-        water = int((index > 0).sum())
         total = int(inside.sum())
-        display_index, display_inside, display_green = sample(index), sample(inside), sample(green)
-        del index, green, inside
-        rgb = [sample(band("red")), display_green, sample(band("blue"))]
-        images = previews(display_index, display_inside, rgb)
+        images = previews(display_indices, display_classes, display_inside, rgb)
         reads.timeout()
     area = abs(grid.determinant) / 1e6
     return dict(
         search=search, cloud_percent=scene["properties"].get("eo:cloud_cover"),
-        selection=selection.model_dump(mode="json"), bbox=bbox, scene_id=scene["id"],
+        selection=selection.model_dump(mode="json", exclude_unset=True), bbox=bbox, scene_id=scene["id"],
         source=f"{SEARCH.removesuffix('/search')}/collections/sentinel-2-l2a/items/{scene['id']}",
         acquired=scene["properties"]["datetime"], attribution=f"Contains modified Copernicus Sentinel data ({selection.day.year}) via Earth Search",
-        method="ndwi-v1", threshold=0, scl_classes=[4, 5, 6],
+        method="-".join(display_indices) + "-v1", threshold=0 if analysis != "vegetation" else GREEN_THRESHOLD,
+        green_threshold=GREEN_THRESHOLD if analysis != "water" else None, scl_classes=[4, 5, 6],
         grid=dict(epsg=epsg, transform=list(grid)[:6], shape=shape),
-        water_km2=round(water * area, 4), usable_km2=round(usable * area, 4),
+        **areas(analysis, *map(int, counts[1:4])), usable_km2=round(usable * area, 4),
         missing_km2=round((total - usable) * area, 4), coverage=usable / total,
-        water_pixels=water, usable_pixels=usable, square_pixels=total,
+        usable_pixels=usable, square_pixels=total,
         downloaded_bytes=reads.downloaded, preview_stride=stride, images=images,
     )

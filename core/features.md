@@ -39,6 +39,40 @@ Checked items have a working path. Scientific validation and broader coverage ha
 
 ## Phase 4 · More investigations
 
-- [ ] Reuse observations for gain, loss, frequency and seasonal comparisons.
-- [ ] Validate NDVI green cover and water-to-vegetation transitions.
-- [ ] Compare MNDWI with NDWI on matched 20 m pixels and evaluate additional land-cover methods.
+Use the Sentinel-2 scene classification layer (SCL) to skip unusable pixels in every measurement. Compare only pixels usable on both dates. Tests using B11 are experimental and use a 20 m grid.
+
+### Any band set · Reuse existing maps
+
+- [ ] Show area in km² or hectares, percentage of usable area and missing area.
+- [ ] Show area gained, area lost, net change and percentage change.
+- [ ] Compare parts of the study area or fixed zones around a feature.
+
+### B03 (green) + B08 (near-infrared) · Water
+
+- [ ] Map how often NDWI detects water and how many clear views each pixel had.
+- [ ] Show how water area changes by season and compare the same season across years.
+- [ ] Show where the shoreline moved far enough to measure reliably.
+
+### B04 (red) + B08 (near-infrared) · Vegetation
+
+- [x] Measure provisional NDVI green cover for a single view and matched quarters.
+- [ ] Check the NDVI cutoff for green cover against reviewed images from the same season.
+
+### B03 + B04 + B08 · Water and vegetation
+
+- [x] Show the ratio of open water to green cover. Count unclear pixels separately and skip the ratio if there is no green cover.
+- [x] Map where earlier candidate water appears green in the same quarter of the last year. Show the area and percentage of earlier water affected. Plants may hide water underneath.
+
+### B03 + B11 (shortwave infrared) · Water near buildings
+
+- [ ] Test MNDWI near buildings. Add B08 to compare it with NDWI on the same pixels.
+
+### B08 + B11 · Built-up areas and plant moisture
+
+- [ ] Test NDBI to find possible built-up areas.
+- [ ] Test NDMI to compare moisture in areas already mapped as vegetation.
+
+### B02 (blue) + B04 + B08 + B11 · Bare soil and urban growth
+
+- [ ] Test BSI to find bare soil that looks like built-up land.
+- [ ] Check NDBI and BSI against independent labels across seasons before reporting urban growth.

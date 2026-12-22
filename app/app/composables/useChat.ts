@@ -1,6 +1,15 @@
 import type { InjectionKey } from 'vue'
 import type { Observation } from './useObservation'
 
+function reading(data: Observation) {
+  const parts = []
+  if (data.water_km2 != null) parts.push(data.water_km2 + ' km² candidate water')
+  if (data.green_km2 != null) parts.push(data.green_km2 + ' km² candidate green cover')
+  if (data.unclear_km2 != null) parts.push(data.unclear_km2 + ' km² unclear',
+    'water / green ' + (data.water_to_green?.toPrecision(3) ?? 'undefined without green cover'))
+  return parts.join(' · ')
+}
+
 export function createChat(submitted: Ref<string>, observation: ComputedRef<string | undefined>, investigate: (text: string) => void) {
   const follow = shallowRef<(text: string) => void>()
   const busy = ref(false)
@@ -16,7 +25,7 @@ export function createChat(submitted: Ref<string>, observation: ComputedRef<stri
   function remember(result?: Observation) {
     if (!result) return
     archive.value.push(currentQuestion.value,
-      `${result.selection.day} · ${result.water_km2} km² candidate water in the selected square · ${result.missing_km2} km² excluded · ${result.scene_id}`,
+      `${result.selection.day} · ${reading(result)} in the selected square · ${result.missing_km2} km² excluded · ${result.scene_id}`,
       ...turns.value)
     turns.value = []
   }
@@ -34,7 +43,7 @@ export function createChat(submitted: Ref<string>, observation: ComputedRef<stri
 export const chatKey: InjectionKey<ReturnType<typeof createChat>> = Symbol('chat')
 
 export function useFollowUp(place: string, result: Ref<Observation | undefined>,
-  choose: (key: 'rgb' | 'mask' | 'ndwi') => void, rerun: (date: string) => void) {
+  choose: (key: 'rgb' | 'mask' | 'ndwi' | 'ndvi') => void, rerun: (date: string) => void) {
   const chat = inject(chatKey)!
   const { apiBase } = useRuntimeConfig().public
   const controller = new AbortController()
@@ -83,18 +92,34 @@ export function useFollowUp(place: string, result: Ref<Observation | undefined>,
         return
       }
       const answers: Record<string, string> = {
-        area: `On ${data.selection.day}, I found ${data.water_km2} km² of candidate open water in the selected square. Nearby water bodies can count too.`,
-        coverage: `${data.usable_km2} km² had usable data. I excluded ${data.missing_km2} km² because clouds, shadows, snow or invalid readings can hide water. Excluded pixels are unknown.`,
-        method: 'NDWI compares green and near-infrared reflectance. I count usable pixels with NDWI above zero as candidate water. Vegetation can hide water.',
+        area: `On ${data.selection.day}, I found ${reading(data)} in the selected square. Nearby features can count too.`,
+        coverage: `${data.usable_km2} km² had usable data. I excluded ${data.missing_km2} km² because clouds, shadows, snow or invalid readings can obscure the surface. Excluded pixels are unknown.`,
+        method: [
+          data.images.ndwi && 'NDWI above zero indicates candidate water.',
+          data.images.ndvi && `NDVI above ${data.green_threshold} indicates candidate green cover. This cutoff is provisional.`,
+          data.unclear_km2 != null && 'Pixels meeting both rules are counted separately as unclear.',
+        ].filter(Boolean).join(' '),
         source: `Sentinel-2 L2A · ${data.acquired} · ${data.scene_id}. Open Technical details for the source.`,
         selection: selectionReason.value,
-        limits: 'This square can include nearby water and miss parts of the named feature. A single view cannot establish a trend, depth, volume, drought or cause.',
+        limits: 'This square can include nearby features and miss parts of the named feature. A single view cannot establish a trend, depth, volume, drought or cause.',
         rgb: 'True colour shows visible light. Clouds and shadows can appear here.',
-        mask: 'The water mask shows candidate water in blue, other usable pixels in cream and excluded pixels in grey.',
+        mask: [
+          data.images.ndwi && 'Blue indicates candidate water.',
+          data.images.ndvi && 'Green indicates candidate vegetation.',
+          data.unclear_km2 != null && 'Orange indicates conflicting detections.',
+          'Cream marks other usable pixels and grey marks excluded pixels.',
+        ].filter(Boolean).join(' '),
+        ndvi: 'The NDVI view shows higher values in green. Grey pixels are excluded.',
         ndwi: 'The NDWI view shows higher values in blue. Grey pixels are excluded.',
       }
-      if (action === 'mask' || action === 'rgb' || action === 'ndwi') choose(action)
-      turns.value.push(answers[action] ?? 'I can explain this observation, switch layers or measure one other date. Comparisons aren’t available yet.')
+      if (action === 'mask' || action === 'rgb' || action === 'ndwi' || action === 'ndvi') {
+        if (!data.images[action as keyof Observation['images']]) {
+          turns.value.push('Edit the area and select Water + green cover to include both indices.')
+          return
+        }
+        choose(action)
+      }
+      turns.value.push(answers[action] ?? 'I can explain this observation, switch layers or measure one other date. Start a new investigation for quarterly comparisons.')
     } catch {
       if (!controller.signal.aborted) turns.value.push('I couldn’t reach EarthWatch. Please retry.')
     } finally {

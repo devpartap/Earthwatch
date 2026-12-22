@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import type { Square } from '../utils/square'
 import type { Map as LibreMap } from 'maplibre-gl'
-import type { MapTarget, Region } from '../composables/usePreflight'
+import type { MapTarget, Region, Scope } from '../composables/usePreflight'
 
 const { map, region, target } = defineProps<{ map: LibreMap, region: Region, target: MapTarget }>()
 const { requested } = inject(chatKey)!
-const annual = inject<ComputedRef<{ first_year: number, last_year: number } | undefined>>('annualWater')!
+const scope = inject<Ref<Scope>>('scope')!
+const annual = computed(() => scope.value?.first_year != null ? scope.value : undefined)
+const analysis = ref(scope.value.analysis)
 const corners = ['nw', 'ne', 'se', 'sw']
 const emit = defineEmits<{ reset: [bounds?: Square['bounds']] }>()
 const confirmed = shallowRef<Square>()
@@ -163,16 +165,22 @@ onBeforeUnmount(() => {
       </div>
       <h2 class="font-semibold mt-1" role="status">
         <template v-if="requested === 'recent'">Find a clear view from the last three months?</template>
-        <template v-else-if="requested">Measure water on {{ requested }} UTC?</template>
-        <template v-else-if="annual">Compare quarterly water in this square, {{ annual.first_year }}–{{ annual.last_year }}?</template>
-        <template v-else>Annual analysis is a preview. Search for a recent water observation instead?</template>
+        <template v-else-if="requested">Measure this square on {{ requested }} UTC?</template>
+        <template v-else-if="annual">Compare quarters in this square, {{ periodLabel(annual) }} · {{ annual.quarters }} quarters?</template>
       </h2>
+      <label class="flex items-center justify-between mt-2 gap-2 text-xs">Measure
+        <select v-model="analysis" class="select select-sm rounded-xl w-auto bg-neutral-900 text-white">
+          <option value="water">Water · NDWI</option>
+          <option value="vegetation">Green cover · NDVI</option>
+          <option value="combined">Water + green cover</option>
+        </select>
+      </label>
       <div class="flex flex-wrap justify-between items-center gap-2 mt-2">
         <span class="tabular-nums text-sky-200">{{ dimensions }}</span>
         <div class="flex gap-1 ml-auto">
           <button class="btn btn-sm btn-ghost rounded-full" @click="reset">Reset</button>
           <button class="btn btn-sm btn-primary rounded-full px-5" :disabled="oversized || selection.side_meters < 10" @click="confirmed = selection; details = false">
-            {{ requested || annual ? 'Confirm area' : 'Find recent water view' }}
+            Confirm area
           </button>
         </div>
       </div>
@@ -183,9 +191,9 @@ onBeforeUnmount(() => {
         <p v-if="selection.side_meters < 10" role="alert">Choose at least 10 m per side.</p>
       </div>
     </section>
-    <WaterHistory :map="map" :credits="credits" v-if="confirmed && annual" :square="confirmed" :years="annual" :name="target.name"
+    <WaterHistory :analysis="analysis" :map="map" :credits="credits" v-if="confirmed && annual" :square="confirmed" :years="annual" :name="target.name"
       :dimensions="dimensions" @edit="edit" @processing="processing = $event" />
-    <WaterObservation v-else-if="confirmed" :square="confirmed" :map="map" :name="target.name"
+    <WaterObservation :analysis="analysis" v-else-if="confirmed" :square="confirmed" :map="map" :name="target.name"
       :dimensions="dimensions" :credits="credits" @edit="edit" @reset="reset" @processing="processing = $event" />
   </Teleport>
 </template>

@@ -665,3 +665,48 @@ def test_follow_up_uses_bounded_context_and_typed_actions(model, action, day, st
         assert response.json() == dict(action=action, day=day)
     body["history"] *= 4
     assert client.post("/api/v1/follow-ups", json=body).status_code == 422
+
+
+@pytest.mark.parametrize("objective,analysis", [
+    ("green_cover", "vegetation"), ("water_and_vegetation", "combined"),
+])
+def test_observation_analysis(model, objective, analysis):
+    model.ainvoke.return_value["parsed"].update(
+        objective=objective, observation="recent", first_year=0, last_year=0,
+    )
+    scope, _, _ = events("Dal Lake green cover")
+    assert scope["analysis"] == analysis
+    assert scope["observation"] == "recent"
+    preflight.missing_quarters.assert_not_awaited()
+
+
+@pytest.mark.parametrize("phrase,latest", [
+    ("2024 vs in 2020", 2024), ("2023 versus 2020", 2023),
+    ("2020 compared with 2024", 2024), ("2020 vs. 2025", 2025),
+])
+def test_pair_checks_only_named_years(model, search, phrase, latest):
+    model.ainvoke.return_value["parsed"].update(
+        objective="green_cover", kind="city", location="Mumbai",
+        first_year=latest, last_year=2020,
+    )
+    search.return_value = response([dict(lake, display_name="Mumbai", category="place",
+                                         type="city", addresstype="city")])
+    scope, _, _ = events(f"how much vegetation area in mumbai has changed in {phrase}")
+    assert scope["endpoints_only"] and scope["quarters"] == 8
+    assert (scope["first_year"], scope["last_year"]) == (2020, latest)
+    assert [call.args[2:] for call in preflight.missing_quarters.await_args_list] == [
+        (2020, 2020), (latest, latest),
+    ]
+
+
+@pytest.mark.parametrize("question", [
+    "Compare green cover near Dal Lake from 2020 to 2024",
+    "Water vs vegetation near Dal Lake from 2020 to 2024",
+])
+def test_inclusive_range_still_checks_every_year(model, question):
+    model.ainvoke.return_value["parsed"].update(
+        objective="green_cover", first_year=2020, last_year=2024,
+    )
+    scope, _, _ = events(question)
+    assert not scope["endpoints_only"] and scope["quarters"] == 20
+    assert preflight.missing_quarters.await_args.args[2:] == (2020, 2024)
