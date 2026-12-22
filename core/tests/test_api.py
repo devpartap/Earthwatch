@@ -231,6 +231,29 @@ def test_geocoder_skipped_for_invalid_dates_and_foreign_queries(search, model):
     search.assert_not_awaited()
 
 
+@pytest.mark.parametrize("name,region,code,lat,lon", [
+    ("São Paulo", "Brazil", "br", -23.5506507, -46.6333824),
+    ("Auckland", "New Zealand", "nz", -36.852095, 174.7631803),
+    ("Nairobi", "Kenya", "ke", -1.2864, 36.8172),
+])
+def test_worldwide_city_search(search, model, monkeypatch, name, region, code, lat, lon):
+    monkeypatch.setenv("INDIA_ONLY", "false")
+    model.ainvoke.return_value["parsed"].update(
+        kind="city", location=name, region=region, country="outside_india",
+        objective="visible_water_area", observation="recent", first_year=0, last_year=0,
+    )
+    search.return_value = response([dict(
+        display_name=f"{name}, {region}", lat=lat, lon=lon,
+        category="place", type="city", address={"country_code": code},
+    )])
+    scope, target, _ = events(f"Water area in {name}, {region}")
+    assert scope["observation"] == "recent"
+    assert (target["latitude"], target["longitude"]) == (lat, lon)
+    params = search.await_args.kwargs["params"]
+    assert params["q"] == f"{name}, {region}".casefold()
+    assert "countrycodes" not in params
+
+
 def test_international_cache_separation_and_spacing(search, monkeypatch):
     import time
 

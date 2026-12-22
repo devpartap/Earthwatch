@@ -19,7 +19,7 @@ from rasterio.warp import transform_geom
 from catalogue import FIRST_FULL_YEAR, SEARCH
 from imagery import MAX_BYTES, Reads, Unavailable, covering_scenes, find_scene, read_band
 from indices import normalized_difference
-from preflight import max_bbox_km, metres_per_degree, square_bounds
+from preflight import india_only_enabled, max_bbox_km, metres_per_degree, square_bounds
 
 
 class Selection(BaseModel):
@@ -44,6 +44,16 @@ def foreign_land():
     return area
 
 
+def utm_epsg(latitude, longitude):
+    zone = 1 + floor((longitude + 180) / 6)
+    # Sentinel-2 uses the widened UTM zones in Norway and Svalbard.
+    if 56 <= latitude < 64 and 3 <= longitude < 12:
+        zone = 32
+    elif 72 <= latitude < 84 and 0 <= longitude < 42:
+        zone = 31 + 2 * sum(longitude >= edge for edge in (9, 21, 33))
+    return (32600 if latitude >= 0 else 32700) + zone
+
+
 def study_grid(selection):
     limit = max_bbox_km()
     if selection.side_meters > limit * 1000:
@@ -52,8 +62,12 @@ def study_grid(selection):
         raise Unavailable(f"Choose a date between {FIRST_FULL_YEAR} and today.")
     bounds = square_bounds(selection.latitude, selection.longitude, selection.side_meters)
     bbox = (bounds["west"], bounds["south"], bounds["east"], bounds["north"])
+    if bounds["south"] < -80 or bounds["north"] > 84:
+        raise Unavailable("Select a square within the supported UTM range of 80°S to 84°N.")
+    if bounds["west"] < -180 or bounds["east"] > 180:
+        raise Unavailable("Move or shrink the square so it does not cross the 180° meridian.")
     square = shapely.box(*bbox)
-    if not india().covers(square):
+    if india_only_enabled() and not india().covers(square):
         centre = shapely.Point(selection.longitude, selection.latitude)
         horizontal, vertical = metres_per_degree(selection.latitude)
         nearest = shapely.shortest_line(centre, india()).coords[-1]
@@ -63,7 +77,7 @@ def study_grid(selection):
         # Permit nearby coastal squares without permitting foreign land.
         if distance > 10_000 or foreign_land().intersection(square).area > 0:
             raise Unavailable("Select a square in India or its nearby coastal waters, without crossing into another country.")
-    epsg = 32601 + floor((selection.longitude + 180) / 6)
+    epsg = utm_epsg(selection.latitude, selection.longitude)
     # Densify before projection. Only cells centred inside the drawn square count.
     polygon = transform_geom(4326, epsg, shapely.geometry.mapping(square.segmentize(0.01)))
     west, south, east, north = shapely.geometry.shape(polygon).bounds

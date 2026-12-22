@@ -6,7 +6,7 @@
 
 1. Resolve the name and country. Offer candidates for ambiguous names. A point locates a place but cannot define its extent.
 2. Prefer a reviewed GeoJSON polygon in `regions/`. Otherwise look for a suitable waterbody, protected-area or administrative polygon from a documented source such as HydroLAKES or OpenStreetMap. Record source, licence, date and geometry version. If the outline is unreliable, let the user draw or select a smaller area.
-3. Validate coordinates, geometry, complexity and containment in the supported India region on the server. Flag cross-border features for a narrower selection. Label any partial extent explicitly.
+3. Validate coordinates, geometry and complexity on the server. In India-only mode, check containment in the supported India region and flag cross-border features for a narrower selection. Label any partial extent explicitly.
 4. Store the original feature and study polygon separately. For lakes, prefer a reviewed historical inundation envelope. As a fallback, try a 20% increase in area using a metric buffer in a suitable projection. Inspect for neighbouring water bodies and missed shorelines. Keep the same approved footprint across dates. Respect user-drawn boundaries.
 5. Generate a grid over the study area. Keep intersecting cells, query the catalogue for matching scenes, group reads by asset and request only required raster windows. Mask pixels outside the polygon. Use bounding boxes for retrieval only.
 
@@ -14,7 +14,7 @@ A forest stretching 1,000 km can cross many scenes even if narrow. Reject excess
 
 ## Current square implementation
 
-`MAX_BBOX_KM` sets the server and editor side limit in whole kilometres (1–100, default 100). For single observations the server reconstructs the WGS84 square and checks the bundled [Natural Earth geometry](../core/README.md#one-water-observation). Coastal squares may extend beyond the country polygon if their centre is within 10 km of it and they overlap no foreign land. Coastal water counts within the square. Check the projected 10 m window and estimated uncompressed inputs against the transfer budget before discovery. Require one covering tile and cap actual raster reads independently. A valid size alone does not guarantee coverage. Defer feature masking and multi-tile mosaics.
+`MAX_BBOX_KM` sets the server and editor side limit in whole kilometres (1–100, default 100). For single observations and quarterly histories the server reconstructs the WGS84 square and selects the UTM zone and hemisphere at its centre. Reject squares outside 80°S to 84°N or crossing the 180° meridian before projection. Only `INDIA_ONLY=false` enables worldwide search and analysis. By default the server checks the bundled [Natural Earth geometry](../core/README.md#one-water-observation). Coastal squares may extend beyond the country polygon if their centre is within 10 km of it and they overlap no foreign land. Coastal water counts within the square. Check the projected 10 m window and estimated uncompressed inputs against the transfer budget before discovery. Require one covering tile and cap actual raster reads independently. A valid size alone does not guarantee coverage. Defer feature masking and multi-tile mosaics.
 
 ## Budget before retrieval
 

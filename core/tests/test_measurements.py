@@ -22,8 +22,36 @@ square = dict(latitude=34.09722, longitude=74.86278, side_meters=1000, day="2024
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
+    monkeypatch.setattr(preflight, "config", {})
+    monkeypatch.delenv("INDIA_ONLY", raising=False)
     monkeypatch.setenv("MAX_BBOX_KM", "100")
     monkeypatch.setattr(imagery.Reads, "request", Mock(side_effect=AssertionError("Network access")))
+
+
+@pytest.mark.parametrize("setting", ["true", "typo", ""])
+def test_only_explicit_false_unlocks_analysis(monkeypatch, setting):
+    monkeypatch.setenv("INDIA_ONLY", setting)
+    response = client.post(url, json=dict(square, latitude=-33.86, longitude=151.21))
+    assert response.status_code == 422 and "India" in response.json()["message"]
+    imagery.Reads.request.assert_not_called()
+
+
+@pytest.mark.parametrize("lat,lon,epsg", [
+    (39, -120, 32611), (-33.86, 151.21, 32756), (-34.6, -58.38, 32721),
+    (60, 5, 32632), (78, 16, 32633),
+])
+def test_worldwide_grid(monkeypatch, lat, lon, epsg):
+    monkeypatch.setenv("INDIA_ONLY", "false")
+    selection = measurements.Selection(latitude=lat, longitude=lon, side_meters=1000)
+    assert measurements.study_grid(selection)[1] == epsg
+
+
+@pytest.mark.parametrize("lat,lon,side", [(90, 0, 1000), (0, 180, 1000), (-33, 151, 100000)])
+def test_worldwide_grid_limits(monkeypatch, lat, lon, side):
+    monkeypatch.setenv("INDIA_ONLY", "false")
+    response = client.post(url, json=dict(square, latitude=lat, longitude=lon, side_meters=side))
+    assert response.status_code == 422
+    imagery.Reads.request.assert_not_called()
 
 
 def test_config_limits_preview_and_processing(monkeypatch):
@@ -91,10 +119,14 @@ def test_exact_date_and_full_tile():
         imagery.find_scene(*args, (0, 0, 1000, 1000))
 
 
-def test_measurement_and_previews(monkeypatch):
+@pytest.mark.parametrize("location", [{}, {"latitude": -33.86, "longitude": 151.21}])
+def test_measurement_and_previews(monkeypatch, location):
+    if location:
+        monkeypatch.setitem(preflight.config, "INDIA_ONLY", "false")
+    selection = square | location
     scene = dict(id="synthetic", properties={"datetime": "2024-05-14T03:00:00Z"})
     monkeypatch.setattr(measurements, "find_scene", lambda *args: scene)
-    shape = measurements.study_grid(measurements.Selection(**square))[-1]
+    shape = measurements.study_grid(measurements.Selection(**selection))[-1]
     scl = np.full(shape, 4)
     scl[20:30, 20:30] = 9
     scl[30:40, 30:40] = 6
@@ -102,18 +134,18 @@ def test_measurement_and_previews(monkeypatch):
     green[20:40, 20:40] = 0.3
     bands = dict(scl=scl, green=green, nir=np.full(shape, 0.2))
     monkeypatch.setattr(measurements, "read_band", lambda r, s, key, *args: bands.get(key, green).copy())
-    response = client.post(url, json=square)
+    response = client.post(url, json=selection)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     data = response.json()
     assert data["water_km2"] == 0.03 and data["missing_km2"] == 0.01
     assert data["coverage"] == 1 - 100 / data["square_pixels"]
-    assert data["scene_id"] == "synthetic" and data["selection"] == square
+    assert data["scene_id"] == "synthetic" and data["selection"] == selection
     assert set(data["images"]) == {"rgb", "ndwi", "mask"}
     mask = Image.open(BytesIO(b64decode(data["images"]["mask"].split(",")[1])))
     assert mask.getpixel((21, 21)) == (60, 65, 75)
     assert mask.getpixel((31, 31)) == (0, 160, 235)
     scl[:] = 9
-    assert "No clear pixels" in client.post(url, json=square).json()["message"]
+    assert "No clear pixels" in client.post(url, json=selection).json()["message"]
 
 
 def test_read_limits_and_failure():

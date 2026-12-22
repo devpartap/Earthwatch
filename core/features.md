@@ -13,7 +13,7 @@ Checked items have a working path. Scientific validation and broader coverage ha
 
 - [x] Search three recent months for undated water queries and check local quality on low-cloud scenes.
 - [x] Show evidence in chat and support session follow-ups for explanations, layers, dates and new places.
-- [x] Choose an exact UTC date for a confirmed square and check India containment and resource limits.
+- [x] Choose an exact UTC date for a confirmed square and check the configured geographic restriction and resource limits.
 - [x] Find a covering Sentinel-2 L2A tile or suggest nearby dates when available.
 - [x] Read SCL first, align 20 m classes to the 10 m grid and exclude unusable pixels.
 - [x] Calculate NDWI and candidate water area, usable coverage and missing area in Python.

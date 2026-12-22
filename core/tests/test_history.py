@@ -36,6 +36,17 @@ def test_invalid(change):
     assert client.post("/api/v1/water-series", json=args | change).status_code == 422
 
 
+def test_worldwide_history(monkeypatch):
+    location = dict(latitude=-33.86, longitude=151.21)
+    monkeypatch.setattr(history, "covering_scenes", lambda *args, **kwargs: [])
+    monkeypatch.setenv("INDIA_ONLY", "true")
+    assert "India" in events(**location)[0]["message"]
+    monkeypatch.setenv("INDIA_ONLY", "false")
+    frames = events(**location)
+    assert frames[0]["type"] == "started" and frames[0]["epsg"] == 32756
+    assert frames[-1]["type"] == "complete"
+
+
 def test_budget():
     assert events(side_meters=50000)[0]["type"] == "error"
 

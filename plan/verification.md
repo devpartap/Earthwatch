@@ -37,3 +37,9 @@ The offline suite passed 118 tests with `MAX_BBOX_KM=5` in the parent environmen
 ### Recent search and follow-ups · 2026-12-22
 
 The offline Python suite passed 134 tests, including month-end handling, local quality versus tile cloud cover, bounded screening, typed follow-ups and explicit dates. The Nuxt production build and four frontend tests passed. A live [Bhatsa search](../core/README.md#live-checks) found 45 compatible scenes from 22 September through 22 December 2026. It checked six local quality masks and selected 12 December. Chromium at 390 × 820 and 1200 × 820 replayed that result with simulated preflight, follow-up actions, background tiles and a missing-date response. Checked automatic measurement, explanations, mask switching without refetching imagery, date changes, nearby-date recovery, technical details, collapse, reset, reconfirmation and Escape. Separate live LangChain calls classified recent and dated requests, a new place, exclusions, a layer switch and a date follow-up.
+
+## Worldwide checks on 22 December 2026
+
+With `INDIA_ONLY=false`, the live parser and location resolver returned Lake Tahoe (USA), São Paulo (Brazil) and Auckland (New Zealand). Separate recent observation requests at the resolved centres returned HTTP 200 for 1 km squares. The selected scenes were [Lake Tahoe](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_11SKD_20261214_0_L2A), [São Paulo](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_23KLQ_20260927_0_L2A) and [Auckland](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2C_60HUE_20261123_0_L2A). These checks verify retrieval and processing only.
+
+A direct 1 km square at 46.21° N, 6.16° E near Geneva had no compatible tile. The grid selected UTM 32N while the inspected scenes used 31N. Keep this as a regression case for future support across zone boundaries.

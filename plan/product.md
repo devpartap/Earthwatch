@@ -34,6 +34,6 @@ Let chat refine the boundary, buffer, dates, season, sampling interval, baseline
 
 ## Scope
 
-Keep the globe global and configure the analysis area for India. Support only validated capabilities. Offer smaller nearby regions for oversized requests, map selection for unresolved boundaries and supported Indian examples for out-of-scope locations. Explain when a question needs unavailable data such as water levels or rainfall.
+Keep the globe global and default to India for search and analysis. Allow worldwide use with `INDIA_ONLY=false`. Support only validated capabilities. Offer smaller nearby regions for oversized requests, map selection for unresolved boundaries and supported Indian examples for out-of-scope locations. Explain when a question needs unavailable data such as water levels or rainfall.
 
 Keep chat and evidence usable on mobile and by keyboard. Provide a text and table view if the globe fails. Distinguish loading, missing imagery, insufficient evidence, cancellation and provider failure.
