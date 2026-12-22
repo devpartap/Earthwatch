@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import type { Map as LibreMap } from 'maplibre-gl'
 import type { Square } from '../utils/square'
 
-const props = defineProps<{ square: Square, years: { first_year: number, last_year: number }, name: string, dimensions: string }>()
+const props = defineProps<{ map: LibreMap, credits: string, square: Square, years: { first_year: number, last_year: number }, name: string, dimensions: string }>()
 const emit = defineEmits<{ edit: [], processing: [boolean] }>()
 type Row = { year: number, quarter: number, day?: string, scenes?: string[], pixels: number, water_km2?: number,
   rejected: { day: string, reason: string, scenes: string[], pixels?: number }[] }
@@ -29,8 +30,29 @@ const charts = computed(() => months.map((label, index) => ({
   samples: rows.value.flatMap((row, i) => row.quarter === index + 1
     ? [{ ...row, area: result.value?.matched[i] }] : []),
 })))
-const highlight = computed(() => charts.value.find(chart => chart.quarter === result.value?.largest_change_quarter))
-const area = (value: number) => value.toLocaleString('en', { maximumFractionDigits: 6 }) + ' km²'
+const report = useTemplateRef('report')
+const selected = ref(1)
+const detail = computed(() => charts.value[selected.value - 1]!)
+watch(result, value => {
+  selected.value = value?.largest_change_quarter ?? value?.quarters[0] ?? 1
+  report.value?.refresh()
+}, { flush: 'post' })
+
+const colors = ['#7fffd5', '#ffbf85', '#8ccaff', '#d5adff', '#f997b2', '#e3e987']
+const x = (index: number) => 68 + index * 80
+const y = (area: number) => 124 - 110 * area / peak.value
+const series = computed(() => Object.entries(result.value?.means ?? {}).map(([year, mean], index) => {
+  const points = charts.value.map((chart, i) => {
+    const area = chart.samples.find(sample => sample.year === Number(year))?.area
+    return area == null ? null : { x: x(i), y: y(area) }
+  })
+  return {
+    year, mean, color: colors[index % colors.length],
+    points: points.filter(point => point !== null),
+    path: points.map((point, i) => point ? (points[i - 1] ? 'L' : 'M') + point.x + ' ' + point.y : '').join(' '),
+  }
+}))
+const area = (value: number) => value.toLocaleString('en', { maximumSignificantDigits: 4 }) + ' km²'
 
 async function run() {
   const { latitude, longitude, side_meters } = props.square
@@ -74,68 +96,87 @@ onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>
-  <section class="region-panel conversation history text-sm">
-    <div class="flex justify-between items-center gap-2">
-      <strong>{{ name }} · {{ years.first_year }}–{{ years.last_year }}</strong>
-      <button class="underline shrink-0" @click="emit('edit')">Edit area</button>
-    </div>
-    <div class="ml-auto my-3 w-fit max-w-[92%] rounded-2xl rounded-br-sm bg-white/10 px-3 py-2">{{ currentQuestion }}</div>
+  <WaterPanel ref="report" :map="map" :square="square" :name="name">
+    <template #subtitle>
+      {{ years.first_year }}<template v-if="years.last_year !== years.first_year">–{{ years.last_year }}</template> · Quarterly NDWI
+    </template>
+    <p class="bubble">{{ currentQuestion }}</p>
     <div class="text-xs text-teal-200 mb-2 font-semibold">EarthWatch</div>
     <div v-if="!result" class="flex justify-between items-center my-2 gap-2" role="status">
       <span>{{ message || 'Checking Sentinel-2' }} · {{ rows.length }}/{{ 4 * (years.last_year - years.first_year + 1) }} quarters</span>
       <button v-if="retryable" class="btn btn-sm rounded-full" @click="running ? controller?.abort() : run()">{{ running ? 'Cancel' : resume ? 'Resume' : 'Retry' }}</button>
     </div>
     <template v-else>
-      <div class="answer" role="status">
+      <div class="text-sm leading-relaxed" role="status">
         <p v-if="result.minima.length">
-          <strong class="text-teal-200">{{ result.minima.join(' and ') }}</strong>
-          {{ result.minima.length > 1 ? 'tied for' : 'had' }} the lowest average visible water area in your selected square,
-          at <strong>{{ area(result.means[result.minima[0]!]!) }}</strong> across four quarterly samples.
+          <strong>{{ result.minima.join(' and ') }}</strong>
+          {{ result.minima.length > 1 ? 'tied for' : 'had' }} the lowest average visible water area in your square.
+          The four quarterly readings averaged <strong>{{ area(result.means[result.minima[0]!]!) }}</strong>.
         </p>
         <p v-else-if="!result.quarters.length">No quarter had usable observations across all requested years.</p>
         <p v-else-if="!Object.keys(result.means).length">I can’t compare water areas reliably. Less than 80% of the square was usable across the matched samples.</p>
         <p v-else-if="result.quarters.length < 4">I could only compare {{ result.quarters.map(q => 'Q' + q).join(', ') }}. Missing observations prevent an annual ranking.</p>
         <p v-else>I measured four quarters in {{ years.first_year }}. I need another year to compare annual averages.</p>
-        <p v-if="highlight?.change" class="text-sm">
-          The biggest difference between {{ years.first_year }} and {{ years.last_year }} was in
-          {{ highlight.label }} (Q{{ highlight.quarter }}), when the mapped area was
-          {{ area(Math.abs(highlight.change)) }} {{ highlight.change > 0 ? 'larger' : 'smaller' }} in {{ years.last_year }}.
-        </p>
-        <div v-for="(mean, year) in result.means" :key="year" class="flex justify-between border-t border-white/10 mt-2 pt-2 text-xs tabular-nums">
-          <span>{{ year }} · {{ result.quarters.length === 4 ? 'Annual' : 'Matched quarters' }} average</span>
-          <strong>{{ area(mean) }}</strong>
-        </div>
       </div>
-      <p class="my-3 text-xs leading-relaxed text-white/75">
-        These provisional NDWI estimates can include nearby water or miss parts of the named feature. They can’t establish drought or water volume.
-      </p>
-      <template v-if="Object.keys(result.means).length">
-        <h3 class="font-semibold">Water by quarter</h3>
-        <p class="text-xs text-white/70">One satellite observation per quarter, compared over the same usable pixels.</p>
-        <figure v-for="chart in charts" :key="chart.quarter" class="my-3 rounded-2xl bg-white/5 p-3">
-          <figcaption class="font-semibold mb-2">Q{{ chart.quarter }} · {{ chart.label }}</figcaption>
-          <template v-if="result.quarters.includes(chart.quarter)">
-            <div v-for="sample in chart.samples" :key="sample.year" class="flex items-center gap-3 text-xs tabular-nums py-1">
-              {{ sample.year }}
-              <div class="flex-1 bg-white/10 rounded-full">
-                <div class="h-2 bg-teal-300 rounded-full" :style="{ width: (sample.area ?? 0) / peak * 100 + '%' }" />
-              </div>
-              {{ area(sample.area!) }}
-            </div>
-            <p v-if="chart.change === 0" class="text-teal-200 mt-2 text-xs">The mapped area was the same in {{ years.first_year }} and {{ years.last_year }}.</p>
-            <p v-else-if="chart.change != null" class="text-teal-200 mt-2 text-xs">
-              {{ area(Math.abs(chart.change)) + (chart.change > 0 ? ' more water' : ' less water') }}
+      <figure v-if="series.length" class="reveal mt-3">
+        <figcaption class="flex justify-between items-baseline">
+          <strong class="text-sm">Visible water · km²</strong>
+          <span class="text-neutral">{{ result.quarters.length === 4 ? 'Annual' : 'Matched quarter' }} averages</span>
+        </figcaption>
+        <div class="flex gap-x-4 gap-y-1 flex-wrap my-2">
+          <span v-for="line in series" :key="line.year" :style="{ color: line.color }">
+            <i class="inline-block w-3 h-0.5 align-middle mr-1" :style="{ background: line.color }" />
+            {{ line.year }} <strong>{{ area(line.mean) }}</strong>
+          </span>
+        </div>
+        <div class="relative pb-11">
+          <svg class="plot" viewBox="0 0 348 136" aria-hidden="true">
+            <g v-for="tick in [0, .5, 1]" :key="tick" :transform="'translate(0 ' + y(tick * peak) + ')'">
+              <text y="4" fill="#bbc4ca">{{ Number((tick * peak).toPrecision(3)) }}</text>
+              <path d="M52 0H332" stroke="#ffffff24" />
+            </g>
+            <path :d="'M' + x(selected - 1) + ' 6V129'" stroke="#ffffff66" stroke-dasharray="3 4" />
+            <g v-for="line in series" :key="line.year" :stroke="line.color" stroke-width="2.5">
+              <path :d="line.path" />
+              <circle v-for="point in line.points" :key="point.x" :cx="point.x" :cy="point.y"
+                :r="point.x === x(selected - 1) ? 5 : 3" fill="#101217" />
+            </g>
+          </svg>
+          <div class="quarters" role="group" aria-label="Inspect a quarter">
+            <button v-for="chart in charts" :key="chart.quarter" :aria-pressed="selected === chart.quarter"
+              @click="selected = chart.quarter">
+              Q{{ chart.quarter }}
+              <span class="block text-[11px]">{{ result.quarters.includes(chart.quarter) ? chart.label : 'Gap' }}</span>
+            </button>
+          </div>
+        </div>
+        <div class="summary" aria-live="polite">
+          <template v-if="result.quarters.includes(selected)">
+            <p v-if="detail.change === 0">Visible water covered the same area in Q{{ selected }} of {{ years.first_year }} and {{ years.last_year }}.</p>
+            <p v-else-if="detail.change != null" class="text-sm text-white">
+              <template v-if="selected === result.largest_change_quarter">{{ detail.label }} showed the biggest change.</template>
+              In Q{{ selected }}, water covered <strong>{{ area(Math.abs(detail.change)) }} {{ detail.change > 0 ? 'more' : 'less' }}</strong>
               in {{ years.last_year }} than in {{ years.first_year }}.
             </p>
+            <div v-for="sample in detail.samples" :key="sample.year" class="flex justify-between">
+              <span>{{ sample.day }}</span><strong>{{ area(sample.area!) }}</strong>
+            </div>
           </template>
-          <p v-else class="text-xs">Excluded from all averages. No usable observation in {{ chart.samples.filter(s => !s.day).map(s => s.year).join(', ') }}.</p>
-        </figure>
-      </template>
+          <p v-else>Q{{ selected }} was excluded from every average. No usable observation in {{ detail.samples.filter(s => !s.day).map(s => s.year).join(', ') }}.</p>
+        </div>
+      </figure>
+      <p class="my-3 text-white/70">
+        <template v-if="series.length">Each point uses one Sentinel-2 observation and the same usable pixels.</template>
+        The square may include nearby water or miss parts of the water body.
+        These provisional NDWI estimates can’t establish drought or water volume.
+      </p>
     </template>
+    <button class="chip" @click="emit('edit')">Edit area</button>
     <details :open="!result && !!message" class="mt-3">
       <summary class="cursor-pointer text-sky-200">Method, dates and satellite scenes</summary>
       <p class="text-xs mt-2">Selected square · {{ dimensions }}</p>
       <p v-if="result" class="text-xs">{{ result.common_pixels }} / {{ total }} shared pixels · {{ result.verified ? 'Model finding verified against Python' : 'Python comparison' }} {{ result.citations?.join(' · ') }}</p>
+      <p v-for="line in series" :key="line.year">{{ line.year }} mean · {{ line.mean }} km²</p>
       <p class="text-xs my-2">Candidate water · NDWI &gt; 0, SCL 4–6 · 10 m · EPSG {{ epsg || '…' }}. Seasonal threshold unvalidated. At least 80% shared coverage required.</p>
       <details v-for="(row,i) in rows" :key="i" class="border-t border-white/15 py-1 text-xs break-all">
         <summary class="cursor-pointer tabular-nums">{{ row.year }} Q{{ row.quarter }} · {{ row.day || 'Gap' }} · {{ result?.matched[i] != null ? result.matched[i] + ' km² matched' : row.pixels + ' usable pixels' }}</summary>
@@ -148,19 +189,15 @@ onBeforeUnmount(() => controller?.abort())
       </details>
     </details>
     <p class="text-xs mt-3 text-white/60">Contains modified Copernicus Sentinel-2 data via Earth Search.</p>
-  </section>
+    <p v-if="credits" class="text-neutral">{{ credits }}</p>
+  </WaterPanel>
 </template>
 
 <style scoped>
-.history { max-height: 58dvh; overscroll-behavior: contain; }
-.answer {
-  background: linear-gradient(115deg, #123437, #141f27);
-  border: 1px solid #7fffd526;
-  border-radius: 16px;
-  padding: 14px;
-  line-height: 1.6;
-}
-@media (max-width: 799px) {
-  .history { max-height: 43dvh; }
-}
+.observation svg.plot { width: 100%; height: auto; stroke: none; display: block; }
+.quarters { position: absolute; inset: 0 0 0 8.046%; display: grid; grid-template-columns: repeat(4, 1fr); align-items: end; }
+.quarters button { height: 44px; position: relative; border-radius: 12px; color: #bbc4ca; }
+.quarters button::before { content: ''; position: absolute; inset: auto 0 100%; aspect-ratio: 80 / 136; }
+.quarters button:hover { background: #ffffff10; }
+.quarters button[aria-pressed=true] { color: #9bf5dd; background: #7fffd51a; }
 </style>

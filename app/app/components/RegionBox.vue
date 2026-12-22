@@ -183,7 +183,7 @@ onBeforeUnmount(() => {
         <p v-if="selection.side_meters < 10" role="alert">Choose at least 10 m per side.</p>
       </div>
     </section>
-    <WaterHistory v-if="confirmed && annual" :square="confirmed" :years="annual" :name="target.name"
+    <WaterHistory :map="map" :credits="credits" v-if="confirmed && annual" :square="confirmed" :years="annual" :name="target.name"
       :dimensions="dimensions" @edit="edit" @processing="processing = $event" />
     <WaterObservation v-else-if="confirmed" :square="confirmed" :map="map" :name="target.name"
       :dimensions="dimensions" :credits="credits" @edit="edit" @reset="reset" @processing="processing = $event" />
