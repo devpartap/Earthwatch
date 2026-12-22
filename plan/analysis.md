@@ -4,7 +4,7 @@
 
 ## Single observation baseline
 
-The [current implementation](../core/README.md#one-water-observation) measures one user-selected date in a confirmed square. Nearby dates are suggestions only. Require a single covering tile. Count projected grid cells whose centres fall inside the square. Report provisional water and missing area together. Validate the threshold independently before using it for historical conclusions.
+The [current implementation](../core/README.md#one-water-observation) measures one acquisition in a confirmed square. When no date is supplied, search three rolling months ending today UTC. Shortlist up to six covering scenes by lowest tile cloud cover, newest first on ties. Rank by local SCL class 4–6 count, keeping the first equal score. Stop at full coverage. Report screening counts and final valid NDWI coverage separately. For a specified date, use only that day. Nearby dates are suggestions only. Require a single covering tile. Count projected grid cells whose centres fall inside the square. Report provisional water and missing area together. Validate the threshold independently before using it for historical conclusions.
 
 ## Define the comparison
 

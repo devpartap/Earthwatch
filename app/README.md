@@ -1,6 +1,6 @@
 # EarthWatch frontend
 
-The Nuxt frontend sends each submitted question to the [FastAPI preview](../core/README.md#anonymous-fastapi-preview). It displays the proposed comparison and centers the globe on the returned map target, or shows the reason a request is unsupported. After preview, you can measure visible water on one date. Annual ranking is planned.
+The Nuxt frontend sends each new investigation to the [FastAPI preview](../core/README.md#anonymous-fastapi-preview). It displays the proposed comparison and centers the globe on the returned map target, or shows the reason a request is unsupported. After preview, you can measure visible water on one date. Annual ranking is planned.
 
 With Node.js 22.22.3 or 24.15.0 and pnpm installed, run these commands from `app/`.
 
@@ -11,7 +11,7 @@ pnpm dev
 
 Start the Python preview for chat. The frontend defaults to `http://127.0.0.1:8000`. To change it, copy `.env.example` to `.env` in this directory, edit `NUXT_PUBLIC_API_BASE` and restart Nuxt. For a built Node server, set the variable in the server environment. Use a browser-accessible URL and keep provider keys in Python.
 
-Open [localhost:3000](http://localhost:3000). Drag the globe to rotate it and scroll or pinch to zoom. Focus the globe and press Space to pause or resume rotation. Submitting another question replaces the active preview. Press Escape or select EarthWatch to cancel and return home.
+Open [localhost:3000](http://localhost:3000). Drag the globe to rotate it and scroll or pinch to zoom. Focus the globe and press Space to pause or resume rotation. Before measurement, submitting another question replaces the active preview. After measurement the composer accepts follow-ups. Press Escape or select EarthWatch to cancel and return home.
 
 To build and preview locally, run
 
@@ -26,7 +26,9 @@ After a location resolves, the browser loads MapLibre GL JS and requests the des
 
 Pan or use the zoom controls to explore. The marker shows the returned camera point. Switch between **Map** ([OpenStreetMap](https://www.openstreetmap.org/copyright) via OpenMapTiles) and **Earth** without changing the camera. Earth opens by default. The browser requests [EOX Maps](https://maps.eox.at/) imagery alongside the street map during the flight. If imagery fails or takes longer than 10 seconds, the street map appears instead. Select Earth to retry. Both views provide context only. The marker does not establish a study boundary.
 
-Nuxt requests `include_region: true`. Drag inside the suggested square to move it or drag a corner to resize. Keyboard users can focus the square or a corner and use the arrow keys, with Shift for larger steps. Reset restores the suggestion. Reduce oversized squares to the limit from `MAX_BBOX_KM` on the server. Confirm area locks the selection until you edit, reset or submit another question. Choose a UTC date and press **Measure water** to send the square centre, side and date to Python. Try 14 May 2024 near Dal Lake. If a date has no compatible scene, select one of the suggested acquisitions when available and measure again. The animated outline indicates a single pending request. Editing, resetting or leaving discards that request in the browser. Python may still finish a read.
+Nuxt requests `include_region: true`. Drag inside the suggested square to move it or drag a corner to resize. Keyboard users can focus the square or a corner and use the arrow keys, with Shift for larger steps. Reset restores the suggestion. Reduce oversized squares to the limit from `MAX_BBOX_KM` on the server. Confirm area locks the selection until you edit, reset or submit another question. For a single water question, confirmation starts measurement. Give a date in chat or omit it for the clearest shortlisted view from the last three months. **Change date** opens the manual picker while keeping the current observation and chat available. Choose **Cancel** to return to the result or **Last 3 months** to search the same square again. Try 14 May 2024 near Dal Lake. If a date has no compatible scene, select one of the suggested acquisitions when available and measure again. The animated outline indicates a single pending request. Editing, resetting or leaving discards that request in the browser. Python may still finish a read.
+
+The chat reply includes the observation controls, data quality and source. Ask “How much was excluded?”, “Show NDWI” or “What about 14 May 2024?” The session keeps earlier summaries and messages in this page until reset or reload. A new place requires confirmation of a new square.
 
 ### Observation map
 
@@ -53,3 +55,5 @@ Run `node --experimental-strip-types --test tests/*.test.mjs` for square geometr
 ## Imagery
 
 The globe uses illustrative imagery and simulated lighting. The day and cloud maps come from [Solar System Scope](https://www.solarsystemscope.com/textures/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). They were resized to 4096 × 2048 and encoded as JPEG and WebP. A static rendering appears when WebGL 2 is unavailable.
+
+On 22 December 2026, Chromium connected the built Nuxt app to the live Python API with simulated background tiles. An undated Bhatsa query returned the 12 December acquisition for the suggested 14.925 km square. Opening and cancelling the picker preserved the result. “Show me the water mask” switched the map through the live follow-up endpoint. Desktop and phone-sized replay checks also verified an exact-date query followed by **Last 3 months** on the same square.

@@ -1,12 +1,9 @@
 const log = logger.withTag('preflight')
 
-interface Scope {
-  type: 'scope_checked'
-  metric: string
-  first_year: number
-  last_year: number
-  quarters: number
-}
+type Scope = { type: 'scope_checked', metric: string } & (
+  | { observation: string, first_year?: never, last_year?: never, quarters?: never }
+  | { observation?: never, first_year: number, last_year: number, quarters: number }
+)
 
 export interface MapTarget {
   type: 'location_resolved'
@@ -40,8 +37,9 @@ function parseEvent(data: string): PreflightEvent {
   const event = JSON.parse(data)
   switch (event?.type) {
     case 'scope_checked':
-      if (typeof event.metric === 'string' && event.metric.trim()
-        && Number.isInteger(event.first_year) && Number.isInteger(event.last_year)
+      if (typeof event.metric !== 'string' || !event.metric.trim()) break
+      if (event.observation === 'recent' || /^\d{4}-\d{2}-\d{2}$/.test(event.observation)) return event
+      if (event.observation === undefined && Number.isInteger(event.first_year) && Number.isInteger(event.last_year)
         && event.first_year <= event.last_year
         && Number.isInteger(event.quarters) && event.quarters > 0) return event
       break

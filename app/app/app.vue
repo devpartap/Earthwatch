@@ -1,7 +1,15 @@
 <script setup lang="ts">
 const composer = useTemplateRef<HTMLFormElement>('composer')
 const question = ref('')
-const { submitted, scope, target, region, message, pending, investigate, reset } = usePreflight()
+const { submitted, scope, target, region, message, pending, investigate, reset: resetPreview } = usePreflight()
+const chat = createChat(submitted, computed(() => scope.value?.observation), investigate)
+provide(chatKey, chat)
+const { busy, follow } = chat
+function reset() {
+  chat.clear()
+  question.value = ''
+  resetPreview()
+}
 const tooLong = computed(() => Array.from(question.value.trim()).length > 500)
 const reply = computed(() => {
   const credit = target.value?.attribution
@@ -12,7 +20,7 @@ const reply = computed(() => {
 const mapStatus = ref('')
 const loading = ref(true)
 const examples = [
-  'When was Dal Lake at its smallest?',
+  'How much open water is in Dal Lake?',
   'How green was Delhi in 2024?',
   'Gir Forest water cover area',
 ]
@@ -40,8 +48,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', leave))
 
 function submit() {
   const text = question.value.trim()
-  if (!text || tooLong.value) return
-  investigate(text)
+  if (!text || tooLong.value || busy.value) return
+  if (follow.value) follow.value(text)
+  else investigate(text)
   question.value = ''
 }
 </script>
@@ -58,7 +67,8 @@ function submit() {
       <div class="preview-stack absolute bottom-full w-full mb-3 flex flex-col gap-2 max-h-[75dvh]">
         <div v-if="submitted" class="conversation text-sm" role="log" aria-label="Preview">
           <p class="truncate text-neutral" :title="submitted">{{ submitted }}</p>
-          <p v-if="scope">Proposed analysis · {{ scope.metric }} · {{ scope.first_year }}<template v-if="scope.last_year !== scope.first_year">–{{ scope.last_year }}</template> ({{ scope.quarters }} quarters)</p>
+          <p v-if="scope?.observation">{{ scope.metric }} · {{ scope.observation === 'recent' ? 'Last three months' : scope.observation }}</p>
+          <p v-else-if="scope">Proposed analysis · {{ scope.metric }} · {{ scope.first_year }}<template v-if="scope.last_year !== scope.first_year">–{{ scope.last_year }}</template> ({{ scope.quarters }} quarters)</p>
           <template v-if="target">
             <p class="font-semibold">{{ target.name }} <span v-if="target.cached" class="font-normal">· Cached coordinates</span></p>
             <p v-if="target.attribution" class="text-xs text-neutral">{{ target.attribution }}</p>
@@ -75,10 +85,10 @@ function submit() {
           <path d="M19 1Q19.5 5 23 5.5Q19.5 6 19 10Q18.5 6 15 5.5Q18.5 5 19 1Z" />
         </svg>
         <div class="relative flex-1 min-w-0">
-          <span v-if="!question" :key="index" class="example absolute inset-0 truncate pointer-events-none" aria-hidden="true">{{ focused || submitted ? 'Ask EarthWatch…' : examples[index] }}</span>
+          <span v-if="!question" :key="index" class="example absolute inset-0 truncate pointer-events-none" aria-hidden="true">{{ follow ? 'Ask a follow-up…' : focused || submitted ? 'Ask EarthWatch…' : examples[index] }}</span>
           <input v-model="question" :aria-invalid="tooLong" type="text" class="w-full" aria-label="Ask EarthWatch" autocomplete="off" @focus="focused = true" @blur="focused = false">
         </div>
-        <button class="btn btn-circle btn-primary" aria-label="Enter chat">
+        <button :disabled="busy" class="btn btn-circle btn-primary" aria-label="Enter chat">
           <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 20V4m-7 7 7-7 7 7"/>
           </svg>

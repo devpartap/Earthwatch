@@ -24,12 +24,12 @@ def model(monkeypatch):
     parser = AsyncMock()
     parser.ainvoke.return_value = dict(raw=SimpleNamespace(usage_metadata=None), parsed=dict(
         kind="waterbody", location="Dal Lake", region="", country="india", objective="minimum_annual_visible_water_area",
-        first_year=2021, last_year=2025,
+        first_year=2021, last_year=2025, observation="annual",
     ))
     monkeypatch.setattr(preflight, "missing_quarters", AsyncMock(return_value=[]))
     monkeypatch.setattr(preflight, "date", FixedDate)
     monkeypatch.setattr(preflight, "API_KEY", "offline")
-    monkeypatch.setattr(preflight, "build_parser", lambda name: parser)
+    monkeypatch.setattr(preflight, "build_parser", lambda name, schema: parser)
     monkeypatch.setattr(model_pool, "MODELS", [model_pool.Model("fake", 1, 250_000, 20)])
     monkeypatch.setattr(preflight, "config", {})
     monkeypatch.delenv("INDIA_ONLY", raising=False)
@@ -589,3 +589,46 @@ def test_point_only_extent_is_approximate(search, extra):
     assert region["source"] == "fallback"
     assert region["longitude"] == float(lake["lon"])
     search.assert_awaited_once()
+
+
+@pytest.mark.parametrize("question, observation", [
+    ("Dal Lake water area", "recent"),
+    ("Dal Lake water area on 14 May 2024", "2024-05-14"),
+    ("Dal Lake water on 1 July 2026", "2026-07-01"),
+])
+def test_single_observation_skips_annual_preview(model, question, observation):
+    model.ainvoke.return_value["parsed"].update(
+        objective="visible_water_area", observation=observation, first_year=0, last_year=0,
+    )
+    scope, target, end = events(question)
+    assert scope["observation"] == observation and "quarters" not in scope
+    assert target["name"].startswith("Dal Lake") and "Confirm" in end["message"]
+    preflight.missing_quarters.assert_not_called()
+
+
+@pytest.mark.parametrize("question, observation", [
+    ("Dal Lake water in 2024", "recent"),
+    ("Dal Lake water on 31 February 2024", "2024-02-31"),
+    ("Dal Lake water on 20 May 2023", "2024-05-20"),
+])
+def test_single_observation_preserves_explicit_period(model, question, observation):
+    model.ainvoke.return_value["parsed"].update(objective="visible_water_area", observation=observation)
+    refusal, = events(question)
+    assert refusal["type"] == "unsupported"
+
+
+@pytest.mark.parametrize("action, day, status", [
+    ("mask", "", 200), ("date", "2024-05-14", 200), ("date", "2024-02-30", 422),
+    ("date", "2099-01-01", 422), ("arbitrary", "", 503),
+])
+def test_follow_up_uses_bounded_context_and_typed_actions(model, action, day, status):
+    model.ainvoke.return_value["parsed"] = dict(action=action, day=day)
+    body = dict(question="Show that", place="Dal Lake", acquired="2024-05-14T05:00:00Z",
+                history=["What is a mask?", "It highlights candidate water."])
+    response = client.post("/api/v1/follow-ups", json=body)
+    assert response.status_code == status
+    assert json.loads(model.ainvoke.await_args.args[0][-1][1]) == body
+    if status == 200:
+        assert response.json() == dict(action=action, day=day)
+    body["history"] *= 4
+    assert client.post("/api/v1/follow-ups", json=body).status_code == 422

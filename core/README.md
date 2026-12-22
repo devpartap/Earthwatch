@@ -1,6 +1,6 @@
 # EarthWatch Python prototype
 
-**Work in progress.** EarthWatch explores how satellite imagery can help track changes in reservoir surface water. The original prototype analyses one Bhatsa observation. The [observation API](#one-water-observation) measures candidate water in a confirmed square on a chosen date. See [features](features.md) for progress.
+**Work in progress.** EarthWatch explores how satellite imagery can help track changes in reservoir surface water. The original prototype analyses one Bhatsa observation. The [observation API](#one-water-observation) measures candidate water in a confirmed square on a requested day or a recent clear acquisition. See [features](features.md) for progress.
 
 ## Run locally
 
@@ -41,7 +41,7 @@ Send a question (1–500 trimmed characters) and optionally `"include_region": t
 
 | Type | Meaning |
 | --- | --- |
-| `scope_checked` | Proposed metric, inclusive first_year and last_year, and number of quarters |
+| `scope_checked` | Metric with `observation` (recent or YYYY-MM-DD) for single water views, or inclusive first_year, last_year and quarters for annual previews |
 | `location_resolved` | Camera target with name, latitude and longitude in decimal degrees. Nominatim results also have `attribution` and `cached` |
 | `region_suggested` | Only when requested. Editable square with centre, edge length and bounds |
 | `preview_complete` | Terminal message explaining the limits of this preview |
@@ -57,9 +57,9 @@ Start the flight on `location_resolved`. For new places reuse the search bounds.
 
 For a valid body that cannot start a preview, the response is JSON with `type: "unsupported"` and a user-facing `message`. HTTP 422 covers scope, date and location refusals, 429 indicates local quota exhaustion, 503 indicates configuration or provider failure and 500 indicates unexpected errors.
 
-Ask about visible water area or green vegetation cover in one lake, reservoir, city, district, forest or park. “Gir Forest water cover area” defaults to the last complete year. Minimum-year and change questions default to 2021 through the last complete year. Green cover is proposed as an NDVI proxy. Greenness alone cannot establish forest loss.
+Ask about visible water area or green vegetation cover in one lake, reservoir, city, district, forest or park. “Gir Forest water cover area” starts a recent search after square confirmation. A single explicit date also bypasses quarterly checks. Minimum-year and change questions default to 2021 through the last complete year. Green cover is proposed as an NDVI proxy. Greenness alone cannot establish forest loss.
 
-Choose up to six consecutive complete calendar years (24 quarters). The [Earth Search Sentinel-2 L2A collection](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a) starts in June 2015, so the first eligible full year is 2016. Actual availability varies by place. The server sends the resolved point and dates to [Earth Search](src/catalogue.py) and checks scene timestamps for every requested quarter. A missing quarter returns 422. A failed or inconclusive search returns 503. Searches are limited to four pages of 1,000 records within six seconds. No image pixels are downloaded. The point check cannot establish clear views or coverage of the whole area.
+For annual previews choose up to six consecutive complete calendar years (24 quarters). The [Earth Search Sentinel-2 L2A collection](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a) starts in June 2015, so the first eligible full year is 2016. Actual availability varies by place. The server sends the resolved point and dates to [Earth Search](src/catalogue.py) and checks scene timestamps for every requested quarter. A missing quarter returns 422. A failed or inconclusive search returns 503. Searches are limited to four pages of 1,000 records within six seconds. No image pixels are downloaded. The point check cannot establish clear views or coverage of the whole area.
 
 Each valid question within quota goes to a Gemini or Gemma text model via LangChain. Pydantic checks the response schema. Python checks the requested objective, years, country and named camera target. Missing credentials or exhausted fallback options stop the preview. Offline tests use a fake model.
 
@@ -100,7 +100,7 @@ Run the **EarthWatch API** PyCharm configuration or the Uvicorn command above. F
 
 ## One water observation
 
-After confirming a square in Nuxt, pick a UTC date and choose **Measure water**. To exercise the same path without a model key, start the API and run the following command.
+Confirming a square runs a single water query automatically. Omit `day` for a recent search. Supply `day` to require an exact UTC date. To exercise the same path without a model key, start the API and run the following command.
 
 ```sh
 curl -sS http://127.0.0.1:8000/api/v1/observations \
@@ -113,17 +113,24 @@ Set `MAX_BBOX_KM=100` locally or use a smaller value such as `10` on a hosted in
 
 The server rebuilds the WGS84 square and checks its entire extent against [Natural Earth 1:10m admin 0 countries](https://github.com/nvkelso/natural-earth-vector/blob/9380cca83db5f9aef52d5e762765100745f84b27/geojson/ne_10m_admin_0_countries.geojson). The bundled [India geometry](src/india.geojson) is the unmodified geometry of the public-domain `ADM0_A3=IND` feature extracted on 2026-12-22. It is a generalized coverage filter, with potential errors near borders and coasts. International preview mode does not widen imagery access.
 
-The API searches Earth Search within five days either side for suggestions and processes only the requested date. It prefers lower scene cloud cover among compatible tiles. One tile must contain the projected window. Pixel centres inside the drawn square count. The 20 m SCL is repeated onto aligned 10 m cells. Classes 4–6 with finite green and NIR reflectance and a positive denominator are usable. The calculation applies published scale and any outstanding offset once. NDWI = (B03 − B08) / (B03 + B08). Candidate water includes usable pixels above zero. Area uses the projected grid transform. Coverage is the usable share of cells inside the square. Missing pixels remain unknown. RGB uses B04/B03/B02 with a 0–0.3 stretch. Preview PNGs sample at most 1,024 pixels per axis. Counts use full resolution.
+For recent imagery the API searches from three calendar months ago through today UTC, clamping the start to the last day of that month if needed. It reads at most four pages of 100 records. It checks up to six compatible scenes in increasing tile cloud order, preferring newer acquisitions on ties. The largest local count of SCL classes 4–6 wins, retaining the first on ties. Full local coverage ends screening early. Only the winner gets reflectance reads. The transfer budget can reduce the shortlist. The response includes `search` with start, end, candidates and checked counts, `cloud_percent` for the whole tile and the chosen `selection.day`. Usable coverage can be lower than the SCL estimate.
+
+For exact dates the API searches Earth Search within five days either side for suggestions and processes only the requested date. It prefers lower scene cloud cover among compatible tiles. One tile must contain the projected window. Pixel centres inside the drawn square count. The 20 m SCL is repeated onto aligned 10 m cells. Classes 4–6 with finite green and NIR reflectance and a positive denominator are usable. The calculation applies published scale and any outstanding offset once. NDWI = (B03 − B08) / (B03 + B08). Candidate water includes usable pixels above zero. Area uses the projected grid transform. Coverage is the usable share of cells inside the square. Missing pixels remain unknown. RGB uses B04/B03/B02 with a 0–0.3 stretch. Preview PNGs sample at most 1,024 pixels per axis. Counts use full resolution.
 
 The JSON includes the selection, BBOX, acquisition timestamp, Earth Search item link, projected grid, method version, coverage, area and pixel counts, transfer counter and three PNG data URLs. Evidence stays in the response. No observation cache or permanent job is created. A 422 can indicate a rejected selection, missing scene or unusable observation. A 429 means both slots are occupied. A 503 means imagery retrieval failed.
 
+### Chat follow-ups
+
+Nuxt keeps session history in page memory until reset or reload. `POST /api/v1/follow-ups` sends the question, place, acquisition timestamp and up to six recent messages for LangChain classification. The model selects a typed action. Nuxt quotes the observation, changes the overlay or requests another validated observation. A different place goes through preflight and area confirmation again. No images are sent to the model.
+
 ### Live checks
 
-Both 10 km squares use the provisional NDWI > 0 rule. These observations measure the selected squares, including any nearby water bodies. Floating vegetation can obscure open water. Neither result establishes a lake boundary, volume, drought or annual minimum.
+These 10 km squares use the provisional NDWI > 0 rule. These observations measure the selected squares, including any nearby water bodies. Floating vegetation can obscure open water. Neither result establishes a lake boundary, volume, drought or annual minimum.
 
 | Centre (latitude, longitude) | Sentinel-2 L2A scene | Candidate water | Usable |
 | --- | --- | ---: | ---: |
 | Dal Lake (34.09722, 74.86278) | [S2B_43SDT_20240514_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_43SDT_20240514_0_L2A) | 12.7743 km² | 97.93% |
 | Bhatsa (19.548, 73.431) | [S2A_43QCB_20240206_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_43QCB_20240206_0_L2A) | 16.5884 km² | 97.16% |
+| Bhatsa (19.548, 73.431), recent search on 22 December 2026 | [S2C_43QCB_20261212_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2C_43QCB_20261212_0_L2A) | 18.4792 km² | 99.96% |
 
-The original Bhatsa script uses a snapped UTM square and also requires valid red and blue values. The API clips to the map square and uses only the NDWI bands for reflectance validity, so small differences are expected. Contains modified Copernicus Sentinel data (2024) via Earth Search.
+The original Bhatsa script uses a snapped UTM square and also requires valid red and blue values. The API clips to the map square and uses only the NDWI bands for reflectance validity, so small differences are expected. Contains modified Copernicus Sentinel data (2024, 2026) via Earth Search.

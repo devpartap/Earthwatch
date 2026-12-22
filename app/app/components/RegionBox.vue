@@ -4,6 +4,7 @@ import type { Map as LibreMap } from 'maplibre-gl'
 import type { MapTarget, Region } from '../composables/usePreflight'
 
 const { map, region, target } = defineProps<{ map: LibreMap, region: Region, target: MapTarget }>()
+const { requested } = inject(chatKey)!
 const corners = ['nw', 'ne', 'se', 'sw']
 const emit = defineEmits<{ reset: [bounds?: Square['bounds']] }>()
 const confirmed = shallowRef<Square>()
@@ -129,7 +130,11 @@ onBeforeUnmount(() => {
           {{ details ? 'Hide details' : 'Preview details' }}
         </button>
       </div>
-      <h2 class="font-semibold mt-1" role="status">Is this the area you want to investigate?</h2>
+      <h2 class="font-semibold mt-1" role="status">
+        <template v-if="requested === 'recent'">Find a clear view from the last three months?</template>
+        <template v-else-if="requested">Measure water on {{ requested }} UTC?</template>
+        <template v-else>Is this the area you want to investigate?</template>
+      </h2>
       <div class="flex flex-wrap justify-between items-center gap-2 mt-2">
         <span class="tabular-nums text-sky-200">{{ dimensions }}</span>
         <div class="flex gap-1 ml-auto">
@@ -146,9 +151,9 @@ onBeforeUnmount(() => {
         <p v-if="selection.side_meters < 10" role="alert">Choose at least 10 m per side.</p>
       </div>
     </section>
+    <WaterObservation v-if="confirmed" :square="confirmed" :map="map" :name="target.name"
+      :dimensions="dimensions" :credits="credits" @edit="edit" @reset="reset" @processing="processing = $event" />
   </Teleport>
-  <WaterObservation v-if="confirmed" :square="confirmed" :map="map" :name="target.name"
-    :dimensions="dimensions" :credits="credits" @edit="edit" @reset="reset" @processing="processing = $event" />
 </template>
 
 <style>

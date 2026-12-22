@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import re
-from datetime import date
+from datetime import UTC, date, datetime
 from functools import cache
 from math import ceil, cos, radians, sin, sqrt
 from pathlib import Path
@@ -30,6 +30,12 @@ class Scope(BaseModel):
     first_year: int
     last_year: int
     quarters: int
+
+
+class ObservationScope(BaseModel):
+    type: Literal["scope_checked"] = "scope_checked"
+    metric: str = "Visible open water"
+    observation: str
 
 
 class Location(BaseModel):
@@ -89,6 +95,14 @@ class Intent(BaseModel):
     ]
     first_year: int
     last_year: int
+    observation: str
+
+
+class FollowUp(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    action: Literal["area", "coverage", "method", "source", "selection", "limits",
+                    "rgb", "mask", "ndwi", "recent", "date", "new_place", "unsupported"]
+    day: str
 
 
 config = dotenv_values(Path(__file__).resolve().parents[1] / ".env")
@@ -101,16 +115,15 @@ def india_only_enabled() -> bool:
 
 
 API_KEY = os.getenv("GOOGLE_API_KEY") or config.get("GOOGLE_API_KEY")
-SCHEMA_BYTES = len(json.dumps(Intent.model_json_schema()).encode())
 
 
 @cache
-def build_parser(name: str):
+def build_parser(name: str, schema=Intent):
     model = ChatGoogleGenerativeAI(
         model=name, api_key=API_KEY, vertexai=False,
         max_retries=0, timeout=MODEL_TIMEOUT_SECONDS, max_tokens=512,
     )
-    return model.with_structured_output(Intent, method="json_schema", include_raw=True)
+    return model.with_structured_output(schema, method="json_schema", include_raw=True)
 
 
 geocoder = Geocoder(os.getenv("NOMINATIM_URL") or config.get("NOMINATIM_URL") or PUBLIC_URL)
@@ -222,9 +235,10 @@ def gemini_failure(exc: Exception, question: str) -> str:
     return "message=Gemini request failed without a structured provider error"
 
 
-async def interpret(question: str, prompt: str, log: logging.LoggerAdapter) -> Intent | Rejection:
+async def interpret(question: str, prompt: str, log: logging.LoggerAdapter,
+                    schema=Intent) -> Intent | FollowUp | Rejection:
     # Reserve conservatively until Google reports actual input tokens.
-    tokens = len(prompt.encode()) + len(question.encode()) + SCHEMA_BYTES + 128
+    tokens = len(prompt.encode()) + len(question.encode()) + len(json.dumps(schema.model_json_schema()).encode()) + 128
     tried = set()
     deadline = monotonic() + 28  # The map and catalogue checks share the remaining time.
     for attempt in range(1, 4):
@@ -245,29 +259,41 @@ async def interpret(question: str, prompt: str, log: logging.LoggerAdapter) -> I
         started = monotonic()
         try:
             async with asyncio.timeout(min(remaining, MODEL_TIMEOUT_SECONDS)):
-                result = await build_parser(model.name).ainvoke([("system", prompt), ("human", question)])
+                result = await build_parser(model.name, schema).ainvoke([("system", prompt), ("human", question)])
                 usage = result["raw"].usage_metadata or {}
                 if usage.get("input_tokens", 0) > 0:
                     reservation.tokens = usage["input_tokens"]
-                intent = Intent.model_validate(result["parsed"])
+                intent = schema.model_validate(result["parsed"])
         except Exception as exc:
             retryable = model.failover(exc)
+            detail = gemini_failure(exc, question) if schema is Intent else "follow-up failed"
             log.error("event=gemini_failed error=%s model=%s attempt=%d retryable=%s elapsed_ms=%d %s",
                       type(exc).__name__, model.name, attempt, retryable,
-                      (monotonic() - started) * 1000, gemini_failure(exc, question))
+                      (monotonic() - started) * 1000, detail)
             if not retryable:
                 break
             continue
 
+        objective = intent.objective if isinstance(intent, Intent) else intent.action
         log.info("event=gemini_result model=%s objective=%s elapsed_ms=%d",
-                 model.name, intent.objective, (monotonic() - started) * 1000)
+                 model.name, objective, (monotonic() - started) * 1000)
         return intent
     return reject("EarthWatch couldn't check your question. Please try again later.", 503)
 
 
+def observation_day(value: str) -> date | None:
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        return None
+    if day.isoformat() == value and day.year >= FIRST_FULL_YEAR and day <= datetime.now(UTC).date():
+        return day
+    return None
+
+
 async def run_preflight(
     question: str, log: logging.LoggerAdapter,
-) -> tuple[Scope, Location] | Rejection:
+) -> tuple[Scope | ObservationScope, Location] | Rejection:
     if not API_KEY:
         log.error("event=gemini_unavailable reason=missing_api_key")
         return reject("Question checking is unavailable. The server needs a Gemini API key.", 503)
@@ -298,10 +324,15 @@ Dal Lake and Bhatsa Reservoir default to India.
 Current year is {last+1}. Use inclusive calendar years. This year means {last+1}.
 Do not substitute the last complete year for current, future or historical dates. After Y starts at Y+1,
 since Y starts at Y. For a single explicit year set both years to it.
-Default minimum or change questions to 2021–{last}, undated area to {last} alone.
+Default minimum or change questions to 2021–{last}, undated vegetation to {last} alone.
 For open-ended since/after requests use {last} as the end.
 Preserve explicit ranges even if future or too long. Use zero for dates
-that cannot be represented as whole years."""
+that cannot be represented as whole years.
+Set observation to "recent" for visible water area with no date or asking for the latest view.
+For recent observations use zero for both years. For one specific day use YYYY-MM-DD
+in observation (today UTC is {datetime.now(UTC).date()}).
+For annual, minimum, change, vegetation or other period requests use "annual".
+Never invent a specific day for a year or a range."""
     intent = await interpret(question, prompt, log)
     if isinstance(intent, Rejection):
         return intent
@@ -317,6 +348,19 @@ that cannot be represented as whole years."""
     quarters = (intent.last_year - intent.first_year + 1) * 4
     # Never silently clip explicit years, even if the model normalizes the dates.
     years = {int(y) for y in re.findall(r"\b[12]\d{3}\b", text)}
+    if intent.objective == "visible_water_area" and intent.observation != "annual":
+        if intent.observation == "recent":
+            if years:
+                return reject("I couldn't confirm the requested period. Please specify one date or a year range.")
+        else:
+            day = observation_day(intent.observation)
+            if not day or years - {day.year}:
+                return reject(f"Choose a single date between {FIRST_FULL_YEAR} and today.")
+        target = await resolve_location(intent, text, log)
+        if isinstance(target, Rejection):
+            return target
+        return ObservationScope(observation=intent.observation), target
+
     if (intent.first_year < FIRST_FULL_YEAR or intent.last_year > last or quarters <= 0
             or any(y > last or y < FIRST_FULL_YEAR - 1 for y in years)):
         return reject(f"Choose complete Sentinel-2 years from {FIRST_FULL_YEAR} through {last}. "

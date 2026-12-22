@@ -87,16 +87,27 @@ class Cog(io.RawIOBase):
         return len(data)
 
 
-def find_scene(reads, bbox, day, epsg, extent):
-    start, end = day - timedelta(days=5), min(datetime.now(UTC).date(), day + timedelta(days=5))
+def covering_scenes(reads, bbox, start, end, epsg, extent):
     payload = dict(collections=["sentinel-2-l2a"], bbox=bbox, limit=100,
                    datetime=f"{start}T00:00:00Z/{end}T23:59:59.999Z")
-    response = reads.post(SEARCH, json=payload, timeout=reads.timeout())
-    response.raise_for_status()
-    reads.downloaded += len(response.content)
-    scenes = response.json()["features"]
-    nearby = set()
-    for scene in sorted(scenes, key=lambda s: (s["properties"]["eo:cloud_cover"], s["id"])):
+    scenes = []
+    for _ in range(4):
+        response = reads.post(SEARCH, json=payload, timeout=reads.timeout())
+        response.raise_for_status()
+        reads.downloaded += len(response.content)
+        if reads.downloaded > MAX_BYTES:
+            raise Unavailable("Catalogue exceeds the download limit. Try a smaller square.")
+        page = response.json()
+        scenes.extend(page["features"])
+        link = next((link for link in page.get("links", []) if link["rel"] == "next"), None)
+        if not link:
+            break
+        payload["next"] = link["body"]["next"]
+    else:
+        raise OSError("Incomplete catalogue search")
+
+    compatible = []
+    for scene in scenes:
         props, assets = scene["properties"], scene["assets"]
         if (props.get("proj:epsg") != epsg or not all(k in assets for k in BANDS)):
             continue
@@ -105,15 +116,28 @@ def find_scene(reads, bbox, day, epsg, extent):
         dx, _, x, _, dy, y = grid["proj:transform"][:6]
         left, bottom, right, top = extent
         if x <= left and y >= top and x + cols * dx >= right and y + rows * dy <= bottom:
-            acquired = props["datetime"][:10]
-            if acquired == str(day):
-                return scene
-            nearby.add(acquired)
+            compatible.append(scene)
+    if scenes and not compatible:
+        raise Unavailable("No single compatible tile covers this square. Try a smaller square or another date.")
+
+    def rank(scene):
+        props = scene["properties"]
+        return props["eo:cloud_cover"], -datetime.fromisoformat(props["datetime"]).timestamp(), scene["id"]
+
+    return sorted(compatible, key=rank)
+
+
+def find_scene(reads, bbox, day, epsg, extent):
+    start, end = day - timedelta(days=5), min(datetime.now(UTC).date(), day + timedelta(days=5))
+    nearby = set()
+    for scene in covering_scenes(reads, bbox, start, end, epsg, extent):
+        acquired = scene["properties"]["datetime"][:10]
+        if acquired == str(day):
+            return scene
+        nearby.add(acquired)
     if nearby:
         raise Unavailable("No compatible scene on this date. Nearby acquisitions are "
                           + ", ".join(sorted(nearby)) + ".")
-    if scenes:
-        raise Unavailable("No single compatible tile covers this square. Try a smaller square or another date.")
     raise Unavailable("No Sentinel-2 observation on this date. Try another date.")
 
 

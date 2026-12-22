@@ -144,3 +144,55 @@ def test_synthetic_cog_reads_aligned_window_and_expands_scl(monkeypatch):
         assert fetch.call_count >= 2
         with pytest.raises(OSError, match="Misaligned"):
             imagery.read_band(reads, scene, "scl", 32643, (9990, 0, 10240, 40))
+
+
+@pytest.mark.parametrize("end, start", [
+    (date(2026, 1, 31), date(2025, 10, 31)),
+    (date(2024, 5, 31), date(2024, 2, 29)),
+    (date(2026, 5, 31), date(2026, 2, 28)),
+])
+def test_recent_window(end, start):
+    assert measurements.recent_start(end) == start
+
+
+def test_recent_selection_checks_local_pixels_and_preserves_evidence(monkeypatch):
+    selection = square.copy()
+    del selection["day"]
+    shape = measurements.study_grid(measurements.Selection(**selection))[-1]
+    grid = {"proj:shape": [1000000, 1000000], "proj:transform": [10, 0, 0, 0, -10, 9000000]}
+    scenes = [
+        dict(id=name, assets=dict.fromkeys(imagery.BANDS, grid), properties={
+            "datetime": f"2026-12-{day}T06:00:00Z", "eo:cloud_cover": cloud, "proj:epsg": 32643,
+        })
+        for name, day, cloud in [("older", 10, 3), ("newer", 11, 3), ("cloudy_here", 12, 1)]
+    ]
+    response = imagery.Reads.request.return_value
+    imagery.Reads.request.side_effect = None
+    response.content = b"test"
+    response.json.return_value = {"features": scenes}
+    calls = []
+
+    def band(reads, scene, key, *args):
+        calls.append((scene["id"], key))
+        if key != "scl":
+            return np.full(shape, 0.1)
+        return np.full(shape, 9 if scene["id"] == "cloudy_here" else 6)
+
+    monkeypatch.setattr(measurements, "read_band", band)
+    result = client.post(url, json=selection).json()
+    assert result["selection"]["day"] == "2026-12-11"
+    assert result["scene_id"] == "newer" and result["cloud_percent"] == 3
+    assert result["search"]["checked"] == 2 and result["search"]["candidates"] == 3
+    assert calls[:2] == [("cloudy_here", "scl"), ("newer", "scl")]
+    assert all(scene == "newer" for scene, _ in calls[2:])
+    assert result["coverage"] == 1
+    assert imagery.Reads.request.call_args.kwargs["json"]["datetime"].startswith(result["search"]["start"])
+
+
+def test_recent_shortlist_is_bounded_and_clouds_are_unknown(monkeypatch):
+    monkeypatch.setattr(measurements, "covering_scenes", lambda *args: [{}] * 12)
+    band = Mock(return_value=np.full((2, 2), 9))
+    monkeypatch.setattr(measurements, "read_band", band)
+    with imagery.Reads() as reads, pytest.raises(imagery.Unavailable, match="No clear pixels"):
+        measurements.recent_scene(reads, None, None, None, np.ones((2, 2), dtype=bool))
+    assert band.call_count == 6

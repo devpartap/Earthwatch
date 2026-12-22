@@ -11,6 +11,8 @@ Checked items have a working path. Scientific validation and broader coverage ha
 
 ## Phase 1 · One water observation
 
+- [x] Search three recent months for undated water queries and check local quality on low-cloud scenes.
+- [x] Show evidence in chat and support session follow-ups for explanations, layers, dates and new places.
 - [x] Choose an exact UTC date for a confirmed square and check India containment and resource limits.
 - [x] Find a covering Sentinel-2 L2A tile or suggest nearby dates when available.
 - [x] Read SCL first, align 20 m classes to the 10 m grid and exclude unusable pixels.

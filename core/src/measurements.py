@@ -1,6 +1,7 @@
-"""One exact-date, square-scoped Sentinel-2 open-water observation."""
+"""One recent or exact-date, square-scoped Sentinel-2 open-water observation."""
 
 from base64 import b64encode
+from calendar import monthrange
 from datetime import UTC, date, datetime
 from functools import cache
 from io import BytesIO
@@ -16,7 +17,7 @@ from rasterio.transform import from_origin
 from rasterio.warp import transform_geom
 
 from catalogue import FIRST_FULL_YEAR, SEARCH
-from imagery import MAX_BYTES, Reads, Unavailable, find_scene, read_band
+from imagery import MAX_BYTES, Reads, Unavailable, covering_scenes, find_scene, read_band
 from indices import normalized_difference
 from preflight import max_bbox_km, square_bounds
 
@@ -26,7 +27,7 @@ class Selection(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     side_meters: int = Field(strict=True, ge=10)
-    day: date
+    day: date | None = None
 
 
 @cache
@@ -40,7 +41,7 @@ def study_grid(selection):
     limit = max_bbox_km()
     if selection.side_meters > limit * 1000:
         raise Unavailable(f"Resize the square to at most {limit} km per side.")
-    if selection.day.year < FIRST_FULL_YEAR or selection.day > datetime.now(UTC).date():
+    if selection.day and (selection.day.year < FIRST_FULL_YEAR or selection.day > datetime.now(UTC).date()):
         raise Unavailable(f"Choose a date between {FIRST_FULL_YEAR} and today.")
     bounds = square_bounds(selection.latitude, selection.longitude, selection.side_meters)
     bbox = (bounds["west"], bounds["south"], bounds["east"], bounds["north"])
@@ -89,18 +90,61 @@ def previews(index, inside, rgb):
     return dict(rgb=png(image), ndwi=png(heat), mask=png(mask))
 
 
+def recent_start(end: date) -> date:
+    month = end.month - 3
+    year = end.year
+    if month <= 0:
+        year -= 1
+        month += 12
+    return date(year, month, min(end.day, monthrange(year, month)[1]))
+
+
+def recent_scene(reads, bbox, epsg, extent, inside):
+    end = datetime.now(UTC).date()
+    start = recent_start(end)
+    scenes = covering_scenes(reads, bbox, start, end, epsg, extent)
+    if not scenes:
+        raise Unavailable(f"No Sentinel-2 acquisitions from {start} to {end}.")
+    # Reserve four reflectance bands and one 20 m quality mask per candidate.
+    capacity = (MAX_BYTES - reads.downloaded - 8 * inside.size) // (inside.size // 4)
+    if capacity < 1:
+        raise Unavailable("Estimated imagery exceeds 500 MB. Choose a smaller square.")
+    total = int(inside.sum())
+    best = None
+    most_clear = 0
+    checked = 0
+    for scene in scenes[:min(6, capacity)]:
+        reads.timeout()
+        scl = read_band(reads, scene, "scl", epsg, extent)
+        checked += 1
+        count = int(np.count_nonzero(inside & (scl >= 4) & (scl <= 6)))
+        if count > most_clear:
+            best, most_clear = (scene, scl), count
+        if count == total and total:
+            break  # Already optimal, including cloud cover and recency tie-breaks.
+    if best is None:
+        raise Unavailable(f"No clear pixels in {checked} shortlisted scenes from {start} to {end}.")
+    return *best, dict(start=str(start), end=str(end), candidates=len(scenes), checked=checked)
+
+
 def measure_water(selection: Selection) -> dict:
     bbox, epsg, polygon, extent, shape = study_grid(selection)
     grid = from_origin(extent[0], extent[3], 10, 10)
     inside = geometry_mask([polygon], shape, grid, invert=True)
     with Reads() as reads:
-        scene = find_scene(reads, bbox, selection.day, epsg, extent)
+        search = None
+        if selection.day:
+            scene = find_scene(reads, bbox, selection.day, epsg, extent)
+            scl = read_band(reads, scene, "scl", epsg, extent)
+        else:
+            scene, scl, search = recent_scene(reads, bbox, epsg, extent, inside)
+            day = date.fromisoformat(scene["properties"]["datetime"][:10])
+            selection = selection.model_copy(update={"day": day})
 
         def band(key):
             reads.timeout()
             return read_band(reads, scene, key, epsg, extent)
 
-        scl = band("scl")
         if not np.any(inside & (scl >= 4) & (scl <= 6)):
             raise Unavailable("No clear pixels in the selected square. Try another date.")
         green = band("green")
@@ -127,6 +171,7 @@ def measure_water(selection: Selection) -> dict:
         reads.timeout()
     area = abs(grid.determinant) / 1e6
     return dict(
+        search=search, cloud_percent=scene["properties"].get("eo:cloud_cover"),
         selection=selection.model_dump(mode="json"), bbox=bbox, scene_id=scene["id"],
         source=f"{SEARCH.removesuffix('/search')}/collections/sentinel-2-l2a/items/{scene['id']}",
         acquired=scene["properties"]["datetime"], attribution=f"Contains modified Copernicus Sentinel data ({selection.day.year}) via Earth Search",

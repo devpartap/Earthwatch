@@ -10,6 +10,8 @@ export interface Observation {
     shape: [number, number]
   }
   acquired: string
+  search: { start: string, end: string, candidates: number, checked: number } | null
+  cloud_percent: number | null
   scene_id: string
   source: string
   attribution: string
@@ -44,7 +46,10 @@ export function useObservation(square: Square) {
     error.value = ''
     nearby.value = []
   }
-  watch(day, clear, { flush: 'sync' })
+  watch(day, () => {
+    error.value = ''
+    nearby.value = []
+  })
   onBeforeUnmount(clear)
 
   async function measure() {
@@ -53,7 +58,7 @@ export function useObservation(square: Square) {
     active = controller
     pending.value = true
     const { latitude, longitude, side_meters } = square
-    const request = { latitude, longitude, side_meters, day: day.value }
+    const request = { latitude, longitude, side_meters, ...(day.value ? { day: day.value } : {}) }
     const timeout = setTimeout(() => {
       if (active !== controller) return
       clear()
@@ -74,7 +79,9 @@ export function useObservation(square: Square) {
         return
       }
       if (Object.entries(request).some(([key, value]) => data?.selection?.[key] !== value)
-        || !data.acquired?.startsWith(request.day) || !Number.isFinite(data.water_km2)
+        || !/^\d{4}-\d{2}-\d{2}$/.test(data.selection.day)
+        || (!request.day && !(data.search?.start <= data.selection.day && data.selection.day <= data.search?.end))
+        || !data.acquired?.startsWith(data.selection.day) || !Number.isFinite(data.water_km2)
         || !Number.isFinite(data.coverage) || !Number.isFinite(data.missing_km2)
         || !['mask', 'ndwi', 'rgb'].every(key => data.images?.[key]?.startsWith('data:image/png;base64,'))) {
         error.value = 'The response could not be matched to this observation. Please retry.'
@@ -91,5 +98,5 @@ export function useObservation(square: Square) {
       }
     }
   }
-  return { day, result, pending, error, nearby, measure, clear }
+  return { day, result, pending, error, nearby, measure }
 }

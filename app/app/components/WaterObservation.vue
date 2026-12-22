@@ -6,7 +6,7 @@ const { map, square, dimensions, name, credits } = defineProps<{
   map: LibreMap, square: Square, dimensions: string, name: string, credits: string
 }>()
 const emit = defineEmits<{ edit: [], reset: [], processing: [value: boolean] }>()
-const { day, result, pending, error, nearby, measure, clear } = useObservation(square)
+const { day, result, pending, error, nearby, measure } = useObservation(square)
 const { layer, opacity, visible, status } = useObservationLayers(map, result)
 const layers = { rgb: 'True Colour', ndwi: 'NDWI', mask: 'Water Mask' }
 const today = new Date().toISOString().slice(0, 10)
@@ -14,9 +14,44 @@ const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric',
 const percent = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 2, minimumFractionDigits: 2 })
 const formatDay = (value: string) => date.format(new Date(value))
 const collapsed = ref(false)
+const editingDate = ref(false)
+const dateInput = useTemplateRef('dateInput')
 const panel = useTemplateRef('panel')
 const body = useTemplateRef('body')
+const { chat, ask, thinking, turns, archive, selectionReason } = useFollowUp(name, result, choose, rerun)
+const { currentQuestion } = chat
 watch(pending, value => emit('processing', value))
+watchEffect(() => {
+  chat.busy.value = pending.value || thinking.value
+  chat.follow.value = result.value ? ask : undefined
+})
+watch(() => turns.value.length, async length => {
+  if (!length) return
+  collapsed.value = false
+  await nextTick()
+  body.value?.scrollTo(0, body.value.scrollHeight)
+})
+
+function rerun(value: string) {
+  editingDate.value = false
+  day.value = value
+  chat.requested.value = value || 'recent'
+  measure()
+}
+
+function submitDate() {
+  chat.remember(result.value)
+  currentQuestion.value = day.value ? `Measure water on ${day.value} UTC` : 'Find a recent clear view'
+  rerun(day.value)
+}
+
+async function changeDate() {
+  editingDate.value = !editingDate.value
+  if (!editingDate.value) return
+  day.value = result.value?.selection.day ?? ''
+  await nextTick()
+  dateInput.value?.focus()
+}
 
 function choose(key: keyof typeof layers) {
   layer.value = key
@@ -47,6 +82,8 @@ watch([collapsed, result, error], async () => {
   frame()
 })
 onMounted(() => {
+  const observation = chat.requested.value
+  if (observation) rerun(observation === 'recent' ? '' : observation)
   frame()
   map.on('resize', frame)
 })
@@ -70,6 +107,12 @@ onBeforeUnmount(() => { map.off('resize', frame) })
       </button>
     </div>
     <div v-show="!collapsed" ref="body" class="overflow-y-auto overscroll-contain px-4 pb-4">
+      <details v-if="archive.length" class="mb-3">
+        <summary class="cursor-pointer text-neutral">Earlier messages</summary>
+        <p v-for="(text, i) in archive" :key="i" class="mt-2">{{ text }}</p>
+      </details>
+      <p class="bubble">{{ currentQuestion }}</p>
+      <p class="text-xs text-teal-200 mb-2 font-semibold">EarthWatch</p>
       <div v-if="result" class="reveal">
         <div class="reading" role="status">
           <div class="flex items-center gap-2 text-sm">
@@ -110,9 +153,9 @@ onBeforeUnmount(() => { map.off('resize', frame) })
         <div class="flex flex-wrap justify-between gap-1"><span>Selected square</span><strong>{{ dimensions }}</strong></div>
         <div class="flex justify-between"><span>Sentinel-2{{ result?.scene_id.match(/^S2([A-Z])_/)?.[1] }} L2A</span><strong>{{ result?.grid.transform[0] ?? 10 }} m grid</strong></div>
       </div>
-      <form v-if="!result" @submit.prevent="measure">
-        <label class="block text-sm">Observation date · UTC
-          <input v-model="day" type="date" required min="2016-01-01" :max="today" :disabled="pending">
+      <form v-if="!result || editingDate" @submit.prevent="submitDate">
+        <label v-if="!pending" class="block text-sm">Observation date · UTC
+          <input ref="dateInput" v-model="day" type="date" min="2016-01-01" :max="today" :disabled="thinking">
         </label>
         <div v-if="error" role="alert" class="text-amber-100 my-3">
           {{ error }}
@@ -121,10 +164,15 @@ onBeforeUnmount(() => { map.off('resize', frame) })
             <button v-for="value in nearby" :key="value" type="button" class="chip" @click="day = value">{{ formatDay(value) }}</button>
           </div>
         </div>
-        <div v-if="pending" role="status" class="busy reveal"><span class="orbit motion-safe:animate-spin"/>Processing Sentinel-2 imagery…</div>
-        <button v-else class="btn btn-primary rounded-full w-full h-11 mt-3" :disabled="!day">Measure water</button>
+        <div v-if="pending" role="status" class="busy reveal"><span class="orbit motion-safe:animate-spin"/>{{ day ? 'Processing Sentinel-2 imagery…' : 'Checking the last three months for clear views…' }}</div>
+        <div v-else class="flex gap-2 mt-3">
+          <button class="btn btn-primary rounded-full flex-1 h-11" :disabled="thinking">{{ day ? 'Measure water' : 'Find a clear view' }}</button>
+          <button v-if="day" class="chip" type="button" :disabled="thinking" @click="day = ''; submitDate()">Last 3 months</button>
+        </div>
       </form>
-      <div v-else class="text-[#c3c7cb] leading-relaxed">
+      <div v-if="result && !editingDate" class="text-[#c3c7cb] leading-relaxed">
+        <p v-if="result.coverage < 0.5" class="mb-2 text-amber-100">Most of this square is unknown. This is a partial view.</p>
+        <p class="mb-2">{{ selectionReason }}</p>
         <p>The square may include nearby rivers and ponds. Vegetation can hide water. Excluded pixels are unknown.</p>
         <details class="mt-2">
           <summary class="py-2 cursor-pointer text-white font-medium">Technical details</summary>
@@ -139,11 +187,15 @@ onBeforeUnmount(() => { map.off('resize', frame) })
         </details>
       </div>
       <div class="flex gap-2 mt-3 justify-between">
-        <button v-if="result" class="chip flex-1" @click="clear">Change date</button>
-        <button class="chip" @click="emit('edit')">Edit area</button>
-        <button class="chip" @click="emit('reset')">Reset</button>
+        <button v-if="result" class="chip flex-1" :disabled="thinking" :aria-expanded="editingDate" @click="changeDate">{{ editingDate ? 'Cancel' : 'Change date' }}</button>
+        <button class="chip" @click="chat.remember(result); emit('edit')">Edit area</button>
+        <button class="chip" @click="chat.clear(); emit('reset')">Reset</button>
       </div>
       <p v-if="credits" class="mt-3 text-neutral">{{ credits }}</p>
+      <div role="log" aria-label="Follow-ups" class="text-sm">
+        <p v-for="(text, i) in turns" :key="i" :class="i % 2 ? 'leading-relaxed' : 'bubble'">{{ text }}</p>
+        <p v-if="thinking" role="status" class="text-teal-200">Checking your question…</p>
+      </div>
     </div>
   </section>
 </template>
@@ -151,13 +203,19 @@ onBeforeUnmount(() => { map.off('resize', frame) })
 <style>
 @keyframes observation-in { from { opacity: 0; transform: translateY(12px); } }
 @media (min-width: 365px) and (max-width: 440px) {
-  .destination:has(.observation) .map-switch { top: 12px; right: 50px; }
-  .destination:has(.observation) .map-switch button { padding-inline: 9px; }
+  main:has(.observation) .map-switch { top: 12px; right: 50px; }
+  main:has(.observation) .map-switch button { padding-inline: 9px; }
   main:has(.observation) .brand { font-size: 15px; padding-inline: 10px; }
 }
-main:has(.observation) .composer { display: none; }
+main.active .composer:has(.observation) {
+  left: 24px; bottom: 42px; translate: none; width: min(390px,45vw); transition: none;
+}
+.composer:has(.observation) .input { height: 54px; padding: 6px 7px 6px 16px; font-size: 16px; }
+.preview-stack:has(.observation) > .conversation { display: none; }
+.observation .bubble { background: #ffffff12; border-radius: 16px 16px 3px 16px; margin: 12px 0 12px auto; padding: 9px 13px; width: fit-content; max-width: 92%; font-size: 14px; }
+.observation .bubble:first-child { margin-top: 0; }
 .observation {
-  position: absolute; left: 24px; top: max(76px, 11%); width: min(362px, 45vw); max-height: min(89dvh - 50px, 100dvh - 126px);
+  width: 100%; max-height: calc(100dvh - 195px); min-height: 0;
   display: flex; flex-direction: column;
   font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums;
   color: #fafafa; background: rgb(10 12 15 / 93%); backdrop-filter: blur(22px);
@@ -191,9 +249,11 @@ main:has(.observation) .composer { display: none; }
 .legend .ramp { width: 20%; background: linear-gradient(90deg,#914b14,#fffae6); margin: 0; }
 .legend .blue { background: linear-gradient(90deg,#fffae6,#0069b9); }
 @media (max-width: 799px) and (min-height: 521px), (orientation: portrait) and (max-width: 799px) {
-  .observation { top: auto; bottom: 44px; left: 50%; translate: -50% 0; width: min(430px,96vw); max-height: 46dvh; }
+  main.active .composer:has(.observation) { left: 50%; translate: -50% 0; width: min(430px,96vw); }
+  .observation { max-height: 43dvh; }
 }
 @media (max-height: 520px) and (orientation: landscape) {
-  .observation { top: 60px; left: 8px; max-height: calc(100dvh - 96px); }
+  main.active .composer:has(.observation) { left: 8px; bottom: 30px; }
+  .observation { max-height: calc(100dvh - 158px); }
 }
 </style>
