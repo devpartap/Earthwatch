@@ -328,7 +328,10 @@ Default minimum or change questions to 2021–{last}, undated vegetation to {las
 For open-ended since/after requests use {last} as the end.
 Preserve explicit ranges even if future or too long. Use zero for dates
 that cannot be represented as whole years.
-Set observation to "recent" for visible water area with no date or asking for the latest view.
+For visible water area without an explicit time period, including a bare place
+and water cover query, always set observation to "recent" and both years to zero.
+Never default an undated visible water request to an annual period or ask for a date.
+Use "recent" also when asked for the latest view.
 For recent observations use zero for both years. For one specific day use YYYY-MM-DD
 in observation (today UTC is {datetime.now(UTC).date()}).
 For annual, minimum, change, vegetation or other period requests use "annual".
@@ -348,6 +351,9 @@ Never invent a specific day for a year or a range."""
     quarters = (intent.last_year - intent.first_year + 1) * 4
     # Never silently clip explicit years, even if the model normalizes the dates.
     years = {int(y) for y in re.findall(r"\b[12]\d{3}\b", text)}
+    if (intent.objective == "visible_water_area" and not years
+            and intent.first_year == intent.last_year == 0 and intent.observation in ("", "annual")):
+        intent.observation = "recent"
     if intent.objective == "visible_water_area" and intent.observation != "annual":
         if intent.observation == "recent":
             if years:

@@ -42,9 +42,19 @@ def test_config_limits_preview_and_processing(monkeypatch):
     {"latitude": 28.6139, "longitude": 77.209, "side_meters": 100000},
     # Amritsar centre inside, western edge outside India.
     {"latitude": 31.63, "longitude": 74.87, "side_meters": 70000},
+    # Offshore beyond the coastal allowance, and just across the land border.
+    {"latitude": 9.6, "longitude": 76.0, "side_meters": 1000},
+    {"latitude": 31.55, "longitude": 74.35, "side_meters": 1000},
 ])
 def test_invalid_selection_stops_before_catalogue(invalid):
     assert client.post(url, json={**square, **invalid}).status_code == 422
+    imagery.Reads.request.assert_not_called()
+
+
+@pytest.mark.parametrize("side", [1000, 20000, 50000])
+def test_vembanad_coastal_square(side):
+    selection = measurements.Selection(latitude=9.6, longitude=76.4, side_meters=side)
+    measurements.study_grid(selection)
     imagery.Reads.request.assert_not_called()
 
 

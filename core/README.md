@@ -111,7 +111,7 @@ curl -sS http://127.0.0.1:8000/api/v1/observations \
 
 Set `MAX_BBOX_KM=100` locally or use a smaller value such as `10` on a hosted instance. This is the maximum **side length** in whole kilometres from 1 through 100. The default is 100. Restart FastAPI after changing it. The minimum measurement side is 10 m. A square within the limit can still exceed the 500 MB budget, cross a tile edge or fall outside the supported boundary. Run one API process with up to two concurrent observations. The 180-second deadline is checked between operations and limits read timeouts.
 
-The server rebuilds the WGS84 square and checks its entire extent against [Natural Earth 1:10m admin 0 countries](https://github.com/nvkelso/natural-earth-vector/blob/9380cca83db5f9aef52d5e762765100745f84b27/geojson/ne_10m_admin_0_countries.geojson). The bundled [India geometry](src/india.geojson) is the unmodified geometry of the public-domain `ADM0_A3=IND` feature extracted on 2026-12-22. It is a generalized coverage filter, with potential errors near borders and coasts. International preview mode does not widen imagery access.
+The server rebuilds the WGS84 square and checks it against [Natural Earth 1:10m admin 0 countries](https://github.com/nvkelso/natural-earth-vector/blob/9380cca83db5f9aef52d5e762765100745f84b27/geojson/ne_10m_admin_0_countries.geojson). The bundled [India geometry](src/india.geojson) is the unmodified geometry of the public-domain `ADM0_A3=IND` feature extracted on 2026-12-22. To accommodate coastal lakes and backwaters, squares may extend outside that polygon when their centre lies within 10 km of it and no foreign land overlaps the square. The [foreign land geometry](src/foreign_land.geojson) is the union of other country features clipped to India's bounding box with a one-degree margin, from the same release. This generalized coverage filter can have errors near borders and coasts. The measurement includes coastal water within the selected square. International preview mode does not widen imagery access.
 
 For recent imagery the API searches from three calendar months ago through today UTC, clamping the start to the last day of that month if needed. It reads at most four pages of 100 records. It checks up to six compatible scenes in increasing tile cloud order, preferring newer acquisitions on ties. The largest local count of SCL classes 4–6 wins, retaining the first on ties. Full local coverage ends screening early. Only the winner gets reflectance reads. The transfer budget can reduce the shortlist. The response includes `search` with start, end, candidates and checked counts, `cloud_percent` for the whole tile and the chosen `selection.day`. Usable coverage can be lower than the SCL estimate.
 
@@ -125,12 +125,13 @@ Nuxt keeps session history in page memory until reset or reload. `POST /api/v1/f
 
 ### Live checks
 
-These 10 km squares use the provisional NDWI > 0 rule. These observations measure the selected squares, including any nearby water bodies. Floating vegetation can obscure open water. Neither result establishes a lake boundary, volume, drought or annual minimum.
+These 10 km squares use the provisional NDWI > 0 rule. These observations measure the selected squares, including any nearby water bodies and coastal water. Floating vegetation can obscure open water. The results describe single observations of candidate water area.
 
 | Centre (latitude, longitude) | Sentinel-2 L2A scene | Candidate water | Usable |
 | --- | --- | ---: | ---: |
 | Dal Lake (34.09722, 74.86278) | [S2B_43SDT_20240514_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_43SDT_20240514_0_L2A) | 12.7743 km² | 97.93% |
 | Bhatsa (19.548, 73.431) | [S2A_43QCB_20240206_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_43QCB_20240206_0_L2A) | 16.5884 km² | 97.16% |
 | Bhatsa (19.548, 73.431), recent search on 22 December 2026 | [S2C_43QCB_20261212_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2C_43QCB_20261212_0_L2A) | 18.4792 km² | 99.96% |
+| Vembanad (9.6, 76.4), recent search on 22 December 2026 | [S2C_43PFL_20261123_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2C_43PFL_20261123_0_L2A) | 57.1317 km² | 95.52% |
 
 The original Bhatsa script uses a snapped UTM square and also requires valid red and blue values. The API clips to the map square and uses only the NDWI bands for reflectance validity, so small differences are expected. Contains modified Copernicus Sentinel data (2024, 2026) via Earth Search.

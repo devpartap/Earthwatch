@@ -606,6 +606,16 @@ def test_single_observation_skips_annual_preview(model, question, observation):
     preflight.missing_quarters.assert_not_called()
 
 
+@pytest.mark.parametrize("observation", ["", "annual"])
+def test_undated_water_query_defaults_to_recent(model, observation):
+    model.ainvoke.return_value["parsed"].update(
+        objective="visible_water_area", observation=observation, first_year=0, last_year=0,
+    )
+    scope, _, _ = events("Dal Lake water cover")
+    assert scope["observation"] == "recent"
+    preflight.missing_quarters.assert_not_called()
+
+
 @pytest.mark.parametrize("question, observation", [
     ("Dal Lake water in 2024", "recent"),
     ("Dal Lake water on 31 February 2024", "2024-02-31"),

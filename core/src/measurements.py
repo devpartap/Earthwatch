@@ -19,7 +19,7 @@ from rasterio.warp import transform_geom
 from catalogue import FIRST_FULL_YEAR, SEARCH
 from imagery import MAX_BYTES, Reads, Unavailable, covering_scenes, find_scene, read_band
 from indices import normalized_difference
-from preflight import max_bbox_km, square_bounds
+from preflight import max_bbox_km, metres_per_degree, square_bounds
 
 
 class Selection(BaseModel):
@@ -37,6 +37,13 @@ def india():
     return area
 
 
+@cache
+def foreign_land():
+    area = shapely.from_geojson(Path(__file__).with_name("foreign_land.geojson").read_bytes())
+    shapely.prepare(area)
+    return area
+
+
 def study_grid(selection):
     limit = max_bbox_km()
     if selection.side_meters > limit * 1000:
@@ -47,7 +54,15 @@ def study_grid(selection):
     bbox = (bounds["west"], bounds["south"], bounds["east"], bounds["north"])
     square = shapely.box(*bbox)
     if not india().covers(square):
-        raise Unavailable("The whole square must fit inside the supported India boundary.")
+        centre = shapely.Point(selection.longitude, selection.latitude)
+        horizontal, vertical = metres_per_degree(selection.latitude)
+        nearest = shapely.shortest_line(centre, india()).coords[-1]
+        distance = np.hypot((nearest[0] - centre.x) * horizontal,
+                            (nearest[1] - centre.y) * vertical)
+        # Generalized country outlines omit coastal waters, including backwaters.
+        # Permit nearby coastal squares without permitting foreign land.
+        if distance > 10_000 or foreign_land().intersection(square).area > 0:
+            raise Unavailable("Select a square in India or its nearby coastal waters, without crossing into another country.")
     epsg = 32601 + floor((selection.longitude + 180) / 6)
     # Densify before projection. Only cells centred inside the drawn square count.
     polygon = transform_geom(4326, epsg, shapely.geometry.mapping(square.segmentize(0.01)))

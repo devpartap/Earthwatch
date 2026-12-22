@@ -83,7 +83,8 @@ watch([collapsed, result, error], async () => {
 })
 onMounted(() => {
   const observation = chat.requested.value
-  if (observation) rerun(observation === 'recent' ? '' : observation)
+  if (!observation) currentQuestion.value = 'Find a recent clear water view'
+  rerun(!observation || observation === 'recent' ? '' : observation)
   frame()
   map.on('resize', frame)
 })
@@ -151,10 +152,10 @@ onBeforeUnmount(() => { map.off('resize', frame) })
       </div>
       <div class="summary">
         <div class="flex flex-wrap justify-between gap-1"><span>Selected square</span><strong>{{ dimensions }}</strong></div>
-        <div class="flex justify-between"><span>Sentinel-2{{ result?.scene_id.match(/^S2([A-Z])_/)?.[1] }} L2A</span><strong>{{ result?.grid.transform[0] ?? 10 }} m grid</strong></div>
+        <div class="flex justify-between"><span>Sentinel-2{{ result?.scene_id.match(/^S2([A-Z])_/)?.[1] }} L2A{{ pending ? ' archive' : '' }}</span><strong>{{ result?.grid.transform[0] ?? 10 }} m grid</strong></div>
       </div>
       <form v-if="!result || editingDate" @submit.prevent="submitDate">
-        <label v-if="!pending" class="block text-sm">Observation date · UTC
+        <label v-if="!pending && (editingDate || day)" class="block text-sm">Observation date · UTC
           <input ref="dateInput" v-model="day" type="date" min="2016-01-01" :max="today" :disabled="thinking">
         </label>
         <div v-if="error" role="alert" class="text-amber-100 my-3">
@@ -164,16 +165,25 @@ onBeforeUnmount(() => { map.off('resize', frame) })
             <button v-for="value in nearby" :key="value" type="button" class="chip" @click="day = value">{{ formatDay(value) }}</button>
           </div>
         </div>
-        <div v-if="pending" role="status" class="busy reveal"><span class="orbit motion-safe:animate-spin"/>{{ day ? 'Processing Sentinel-2 imagery…' : 'Checking the last three months for clear views…' }}</div>
+        <div v-if="pending" role="status" class="acquisition reveal">
+          <p class="font-medium text-sm">{{ day ? 'Retrieving satellite imagery…' : 'Searching the satellite archive…' }}</p>
+          <p class="text-neutral mt-1">{{ day ? day + ' UTC' : 'Last 3 months' }}</p>
+          <dl class="spectral-bands">
+            <dt>Visible</dt><dd>B02 Blue · B03 Green · B04 Red</dd>
+            <dt>Infrared</dt><dd>B08 Near-infrared</dd>
+            <dt>Quality</dt><dd>SCL scene classification</dd>
+          </dl>
+        </div>
         <div v-else class="flex gap-2 mt-3">
-          <button class="btn btn-primary rounded-full flex-1 h-11" :disabled="thinking">{{ day ? 'Measure water' : 'Find a clear view' }}</button>
+          <button class="btn btn-primary rounded-full flex-1 h-11" :disabled="thinking">{{ day ? 'Measure water' : error ? 'Retry recent search' : 'Find a clear view' }}</button>
+          <button v-if="!day && !editingDate" class="chip" type="button" :disabled="thinking" @click="changeDate">Choose date</button>
           <button v-if="day" class="chip" type="button" :disabled="thinking" @click="day = ''; submitDate()">Last 3 months</button>
         </div>
       </form>
       <div v-if="result && !editingDate" class="text-[#c3c7cb] leading-relaxed">
         <p v-if="result.coverage < 0.5" class="mb-2 text-amber-100">Most of this square is unknown. This is a partial view.</p>
         <p class="mb-2">{{ selectionReason }}</p>
-        <p>The square may include nearby rivers and ponds. Vegetation can hide water. Excluded pixels are unknown.</p>
+        <p>The square may include nearby rivers, ponds and coastal water. Vegetation can hide water. Excluded pixels are unknown.</p>
         <details class="mt-2">
           <summary class="py-2 cursor-pointer text-white font-medium">Technical details</summary>
           <div class="grid gap-2 reveal">
@@ -234,8 +244,10 @@ main.active .composer:has(.observation) {
 .observation .summary { display: grid; gap: 6px; padding: 12px 0; margin: 8px 0 12px; border-block: 1px solid #fff2; color: #bfc5c9; }
 .observation strong { color: white; font-weight: 500; }
 .observation input[type=date] { display: block; width: 100%; min-width: 0; padding: 10px 14px; margin-top: 8px; color-scheme: dark; background: #ffffff0d; border-radius: 14px; border: 1px solid #fff3; font-size: 16px; }
-.observation .busy { display: flex; gap: 12px; align-items: center; justify-content: center; height: 44px; margin-top: 12px; color: #99f6da; }
-.busy .orbit { width: 20px; border-top-color: currentColor; }
+.observation .acquisition { padding: 0 0 10px; border-bottom: 1px solid #fff2; }
+.spectral-bands { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; margin-top: 12px; }
+.spectral-bands dt { color: #bfc5c9; }
+.spectral-bands dd { margin: 0; }
 .observation .reveal { animation: reveal .28s ease-out; }
 .observation .reading { background: linear-gradient(115deg,#123437,#141f27); border: 1px solid #7fffd526; padding: 13px 16px; border-radius: 16px; color: #9bf5dd; }
 .observation .track { height: 4px; border-radius: 5px; background: #ffe6b7; margin: 12px 0 6px; overflow: hidden; }

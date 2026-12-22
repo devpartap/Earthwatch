@@ -114,6 +114,15 @@ onBeforeUnmount(() => {
       <svg class="region-outline" aria-hidden="true">
         <rect width="100%" height="100%" pathLength="1" />
       </svg>
+      <div v-if="processing" class="satellite-scan" aria-hidden="true">
+        <div class="satellite-orbit">
+          <div class="satellite-track" />
+          <div class="satellite-pass">
+            <div class="sensor-swath" />
+            <img class="satellite" src="/sentinel-satellite.webp" alt="" width="512" height="190" draggable="false">
+          </div>
+        </div>
+      </div>
       <template v-if="!confirmed">
         <button class="interior" aria-label="Move selection with arrow keys" @pointerdown="start($event)" @keydown="nudge($event)" />
         <button v-for="corner in corners" :key="corner" class="handle" :class="corner"
@@ -133,14 +142,14 @@ onBeforeUnmount(() => {
       <h2 class="font-semibold mt-1" role="status">
         <template v-if="requested === 'recent'">Find a clear view from the last three months?</template>
         <template v-else-if="requested">Measure water on {{ requested }} UTC?</template>
-        <template v-else>Is this the area you want to investigate?</template>
+        <template v-else>Annual analysis is a preview. Search for a recent water observation instead?</template>
       </h2>
       <div class="flex flex-wrap justify-between items-center gap-2 mt-2">
         <span class="tabular-nums text-sky-200">{{ dimensions }}</span>
         <div class="flex gap-1 ml-auto">
           <button class="btn btn-sm btn-ghost rounded-full" @click="reset">Reset</button>
           <button class="btn btn-sm btn-primary rounded-full px-5" :disabled="oversized || selection.side_meters < 10" @click="confirmed = selection; details = false">
-            Confirm area
+            {{ requested ? 'Confirm area' : 'Find recent water view' }}
           </button>
         </div>
       </div>
@@ -189,10 +198,48 @@ onBeforeUnmount(() => {
 .region-box.confirmed { color: #7fffd5; background: transparent; }
 .destination:has(.confirmed) .destination-point { visibility: hidden; }
 .region-box.confirmed rect { animation: none; }
-.region-box.processing { animation: sensing 1.8s ease-in-out infinite alternate; }
-.region-box.processing rect { stroke-dasharray: .18 .07; animation: trace 3s linear infinite; }
-@keyframes trace { to { stroke-dashoffset: -1; } }
-@keyframes sensing { to { box-shadow: inset 0 0 42px #7fffd54a, 0 0 20px #7fffd544; } }
+.satellite-scan {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+}
+.satellite-orbit {
+  position: absolute; width: 145%; height: 145%; left: 50%; top: 50%;
+  transform: translate(-50%, -50%) rotate(-22deg);
+}
+.satellite-track {
+  position: absolute; top: 0; bottom: 0; left: 50%;
+  border-left: 1px dashed #ffffff40;
+}
+.satellite-pass {
+  --craft-width: clamp(94px, 13vw, 148px);
+  position: absolute; left: 0; right: 0; top: 50%; height: 1px;
+  animation: satellite-overpass 7s -2s linear infinite;
+}
+.sensor-swath {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 42px;
+  border-bottom: 1px solid #e2fff4b3;
+  background: linear-gradient(transparent, #b2e4d035);
+}
+.sensor-swath::before {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 76px;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background: linear-gradient(#e9fff50d, #a7e4d419);
+}
+.satellite {
+  position: absolute; width: var(--craft-width); height: auto;
+  left: calc(50% - var(--craft-width) * .12); bottom: 64px;
+  filter: drop-shadow(2px 5px 5px #0008);
+}
+@keyframes satellite-overpass {
+  0% { top: 0; opacity: 0; }
+  13% { opacity: 1; }
+  86% { opacity: 1; }
+  100% { top: 100%; opacity: 0; }
+}
+@media (max-width: 799px) {
+  .satellite { bottom: 38px; }
+  .sensor-swath { height: 27px; }
+  .sensor-swath::before { height: 48px; }
+}
 .region-box button { position: absolute; pointer-events: auto; touch-action: none; }
 .region-box button:focus-visible { outline: 3px solid #38bdf8; }
 .region-box .interior { inset: 0; cursor: move; }
