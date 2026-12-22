@@ -6,7 +6,6 @@ const props = defineProps<{
   region?: Region
   centered: boolean
   target?: MapTarget
-  composer: HTMLFormElement | null
 }>()
 const emit = defineEmits<{ ready: [], mapStatus: [status: string] }>()
 const mapState = ref<'loading' | 'ready' | 'failed'>('loading')
@@ -14,6 +13,9 @@ const canvas = ref<HTMLCanvasElement>()
 const fallback = ref(false)
 const paused = ref(false)
 const pointers = new Map<number, [number, number]>()
+const defaultSpin = -.017
+let spin = defaultSpin
+let drag: { time: number, x: number }[] = []
 let longitude = 1.88, latitude = .33, zoom = 1
 let frame = 0, dirty = true, disposed = false
 let observer: ResizeObserver | undefined
@@ -30,6 +32,7 @@ function stopFlight() {
 watch(() => props.centered, centered => {
   if (centered) return
   paused.value = matchMedia('(prefers-reduced-motion: reduce)').matches
+  spin = defaultSpin
   zoom = 1
   dirty = true
 })
@@ -84,10 +87,15 @@ function changeZoom(factor: number) {
 }
 function press(event: PointerEvent) {
   canvas.value!.setPointerCapture(event.pointerId)
-  pointers.set(event.pointerId, [event.clientX, event.clientY])
+  pointers.set(event.pointerId, [event.offsetX, event.offsetY])
+  // A pinch must never launch a spin when the second finger lifts.
+  drag = pointers.size === 1 ? [{ time: event.timeStamp, x: event.offsetX }] : []
   stopFlight()
 }
-function move({ pointerId, clientX: x, clientY: y }: PointerEvent) {
+function radiansPerPixel() {
+  return 3 / (canvas.value!.clientWidth * zoom)
+}
+function move({ pointerId, offsetX: x, offsetY: y, timeStamp: time }: PointerEvent) {
   const previous = pointers.get(pointerId)
   if (!previous) return
   const other = [...pointers].find(([id]) => id !== pointerId)?.[1]
@@ -95,12 +103,26 @@ function move({ pointerId, clientX: x, clientY: y }: PointerEvent) {
     const distance = Math.hypot(previous[0]-other[0], previous[1]-other[1])
     if (distance) changeZoom(Math.hypot(x-other[0], y-other[1])/distance)
   } else {
-    const scale = 3 / (canvas.value!.clientWidth * zoom)
-    longitude -= (x-previous[0]) * scale
-    latitude = Math.max(-1.55, Math.min(1.55, latitude + (y-previous[1])*scale))
+    longitude -= (x-previous[0]) * radiansPerPixel()
+    if (drag.length) {
+      drag.push({ time, x })
+      // Sample the last 100 ms so a single jittery event can't set the speed.
+      while (drag.length > 2 && time - drag[1]!.time > 100) drag.shift()
+    }
   }
   pointers.set(pointerId, [x,y])
   dirty = true
+}
+function release(event: PointerEvent) {
+  if (!pointers.has(event.pointerId) || drag.length < 2 || paused.value) return
+  const first = drag[0]!, last = drag[drag.length - 1]!
+  const distance = last.x - first.x
+  const elapsed = Math.max(32, event.timeStamp - Math.max(first.time, last.time - 120))
+  const speed = -distance * radiansPerPixel() * 1000 / elapsed
+  // Holding before release restores the slow orbit. Soften very fast throws.
+  spin = event.timeStamp - last.time > 100 || Math.abs(distance) < 5
+    ? defaultSpin
+    : 1.6 * Math.tanh(speed / 1.6)
 }
 function usePoster(reason: string) {
   logger.withTag('globe').warn(reason)
@@ -126,7 +148,7 @@ onMounted(async () => {
     resize()
     observer = new ResizeObserver(resize)
     observer.observe(document.body)
-    let last = performance.now(), angle = 0
+    let last = performance.now()
     function render(now: number) {
       if (diving.value) {
         frame = requestAnimationFrame(render)
@@ -134,16 +156,11 @@ onMounted(async () => {
       }
       const dt = Math.min(.05, (now-last)/1000)
       last = now
-      const globe = element.getBoundingClientRect()
-      const chat = props.composer!.getBoundingClientRect()
-      const direction = Math.atan2(globe.y+globe.height/2-chat.y-chat.height/2,
-        chat.x+chat.width/2-globe.x-globe.width/2)
       const rotating = !paused.value && pointers.size === 0
-      if (rotating || dirty || fly || direction !== angle) {
-        angle = direction
-        if (rotating) longitude += dt*.017
+      if (rotating || dirty || fly) {
+        if (rotating) longitude += dt * spin
         fly?.(now)
-        draw(longitude, latitude, zoom, angle)
+        draw(longitude, latitude, zoom)
         dirty = false
       }
       frame = requestAnimationFrame(render)
@@ -163,14 +180,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="globe" :class="{ diving }" :inert="!!target && mapState !== 'failed'">
+  <div class="globe" :class="{ diving, targeting: target }" :inert="!!target && mapState !== 'failed'">
     <img v-if="fallback" class="w-full" src="/poster.webp" alt="Earth from space">
     <canvas v-else ref="canvas" width="1000" height="1000"
       class="w-full touch-none cursor-grab active:cursor-grabbing rounded-full"
       tabindex="0" role="button" aria-label="Pause globe rotation" :aria-pressed="paused"
       @keydown.space.prevent="paused = !paused" @keydown.enter.prevent="paused = !paused"
       @dblclick="paused = false" @wheel.prevent="changeZoom(Math.exp(-$event.deltaY*.001))"
-      @pointerdown="press" @pointermove="move" @lostpointercapture="pointers.delete($event.pointerId)"
+      @pointerdown="press" @pointermove="move" @pointerup="release"
+      @lostpointercapture="pointers.delete($event.pointerId)"
       @webglcontextlost="usePoster('WebGL context lost, using Earth poster')" />
     <span v-if="atTarget && !fallback && mapState === 'failed'" aria-hidden="true"
       class="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 size-3 rounded-full border-2 border-white shadow-[0_0_6px_black]" />

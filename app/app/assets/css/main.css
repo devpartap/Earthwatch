@@ -52,7 +52,7 @@ header { top: 5.5%; left: var(--edge); }
   left: 76%;
   top: 50%;
   translate: -50% -50%;
-  transition: left 1.4s var(--ease), top 1.4s var(--ease), width 1.4s var(--ease);
+  transition: rotate 1.2s var(--ease), left 1.4s var(--ease), top 1.4s var(--ease), width 1.4s var(--ease);
 }
 h1 {
   left: var(--edge);
@@ -83,6 +83,8 @@ h1 {
 .example { color: var(--color-neutral); animation: reveal .5s ease-out; }
 .input .btn { width: auto; height: 100%; aspect-ratio: 1; }
 .active h1 { opacity: 0; translate: 0 -20px; pointer-events: none; }
+/* Turn east upward above the composer, then face north for the map flight. */
+.active .globe:not(.targeting) { rotate: -90deg; }
 .active .globe { left: 50%; top: 42%; width: min(88vw,85dvh); }
 .active .composer { left: 50%; bottom: 6%; translate: -50% 0; width: min(90vw,660px); }
 .boot { background: var(--color-base-100); }
@@ -99,6 +101,7 @@ h1 {
 @keyframes reveal { from { opacity: 0; translate: 0 4px; } }
 @media (max-aspect-ratio: 1/1), (max-width: 700px) and (orientation: portrait) {
   header { top: 4%; }
+  .globe:not(.targeting) { rotate: -90deg; }
   .globe { left: 51%; top: 30%; width: min(125vw,76dvh); }
   h1 { bottom: 21%; font-size: min(8.1vw, 5.4dvh); }
   .composer { bottom: 8%; translate: 0; width: 88vw; }

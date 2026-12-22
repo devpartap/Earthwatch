@@ -39,13 +39,12 @@ export async function createRenderer(canvas: HTMLCanvasElement) {
   const rgb = getComputedStyle(canvas).color.match(/\d+/g)!.map(n => Number(n)/255)
   gl.uniform3fv(uniform('daylight'), rgb.slice(0,3))
   const size = uniform('size'), radius = uniform('radius')
-  const rotation = uniform('rotation'), light = uniform('light')
-  return (longitude: number, latitude: number, zoom: number, angle: number) => {
+  const rotation = uniform('rotation')
+  return (longitude: number, latitude: number, zoom: number) => {
     gl.viewport(0, 0, canvas.width, canvas.height)
     gl.uniform1f(size, canvas.width)
     gl.uniform1f(radius, canvas.width * .38 * zoom)
     gl.uniform2f(rotation, longitude, latitude)
-    gl.uniform2f(light, Math.cos(angle), Math.sin(angle))
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 }

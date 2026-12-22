@@ -1,7 +1,7 @@
 #version 300 es
 precision highp float;
 uniform sampler2D surfaceMap, cloudMap;
-uniform vec2 rotation, light;
+uniform vec2 rotation;
 uniform float size, radius;
 uniform vec3 daylight;
 out vec4 pixel;
@@ -10,7 +10,7 @@ void main() {
   // Orthographic projection. The front hemisphere faces positive Z.
   vec2 p = (gl_FragCoord.xy - size * .5) / radius;
   float r = length(p);
-  float lit = max(0., dot(p, light));
+  float lit = max(0., -p.x);
   float halo = exp(-abs(r-1.)*24.)*.24 + exp(-abs(r-1.)*115.)*.18;
   // Fade the outer glow before it reaches the canvas boundary at maximum zoom.
   halo *= 1. - smoothstep(1., size * .5 / radius, r);
@@ -30,7 +30,7 @@ void main() {
   vec3 surface = texture(surfaceMap, uv).rgb;
   float clouds = texture(cloudMap, uv).r;
   vec3 albedo = mix(surface, vec3(1.), pow(clouds,.83));
-  float lightAngle = dot(p,light)+.19*z;
+  float lightAngle = -p.x+.19*z;
   float shade = smoothstep(-.12,.28,lightAngle);
   float diffuse = pow(max(0.,lightAngle),.54);
   float rim = pow(1.-z,3.)*.32 + pow(1.-z,12.)*.7;

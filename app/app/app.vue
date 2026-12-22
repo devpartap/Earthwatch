@@ -1,5 +1,4 @@
 <script setup lang="ts">
-const composer = useTemplateRef<HTMLFormElement>('composer')
 const question = ref('')
 const { submitted, scope, target, region, message, pending, investigate, reset: resetPreview } = usePreflight()
 const chat = createChat(submitted, computed(() => scope.value?.observation), investigate)
@@ -59,7 +58,7 @@ function submit() {
 <template>
   <main class="relative overflow-clip isolate" :class="{ active: submitted, 'awaiting-region': pending && target && !region }">
     <div class="stars absolute inset-0 pointer-events-none" aria-hidden="true" />
-    <EarthGlobe :composer="composer" :centered="!!submitted" :target="target" :region="region" @ready="ready" @map-status="mapStatus = $event" />
+    <EarthGlobe :centered="!!submitted" :target="target" :region="region" @ready="ready" @map-status="mapStatus = $event" />
     <header class="absolute">
       <button class="btn btn-ghost brand" aria-label="EarthWatch home" @click="reset">EarthWatch</button>
     </header>
@@ -80,7 +79,7 @@ function submit() {
           <p v-else-if="pending && !target" class="motion-safe:animate-pulse">Checking location and satellite coverage…</p>
         </div>
       </div>
-      <form ref="composer" class="input flex w-full items-center" @submit.prevent="submit">
+      <form class="input flex w-full items-center" @submit.prevent="submit">
         <svg class="shrink-0" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
           <path d="M10 3Q11 12 19 13Q11 14 10 23Q9 14 1 13Q9 12 10 3Z" />
           <path d="M19 1Q19.5 5 23 5.5Q19.5 6 19 10Q18.5 6 15 5.5Q18.5 5 19 1Z" />
