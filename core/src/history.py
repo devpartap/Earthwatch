@@ -219,7 +219,17 @@ class History:
             if len(quarters) == 4 and len(means) > 1
             else []
         )
+        changes = {}
+        if len(means) > 1:
+            for q in quarters:
+                first = matched[q]
+                last = matched[len(self.rows) - 4 + q]
+                changes[q + 1] = round(last - first, 4)
+        largest = max(map(abs, changes.values()), default=0)
+        leaders = [q for q, delta in changes.items() if abs(delta) == largest]
         return {
+            "largest_change_quarter": leaders[0] if len(changes) > 1 and len(leaders) == 1 else None,
+            "quarter_change_km2": changes,
             "common_pixels": pixels,
             "quarters": [q + 1 for q in quarters],
             "matched": matched,

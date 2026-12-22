@@ -116,11 +116,17 @@ def test_matching():
     valid = np.packbits(job.inside)
     job.masks = {i: (valid, valid) for i in range(8)}
     assert job.compare()["minima"] == [2021, 2022]
+    assert job.compare()["largest_change_quarter"] is None
+    job.masks[4] = (valid, np.zeros_like(valid))
+    assert job.compare()["quarter_change_km2"] == {1: -job.total / 10000, 2: 0, 3: 0, 4: 0}
+    assert job.compare()["largest_change_quarter"] == 1
     del job.masks[0]
+    assert 1 not in job.compare()["quarter_change_km2"]
     assert job.compare()["quarters"] == [2, 3, 4]
     assert job.compare()["minima"] == []
     job.masks[1] = (np.zeros_like(valid), valid)
     assert job.compare()["means"] == {}
+    assert job.compare()["quarter_change_km2"] == {}
 
 
 def test_coverage_beats_midpoint(monkeypatch):
