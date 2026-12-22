@@ -59,11 +59,6 @@ export function useObservation(square: Square) {
     pending.value = true
     const { latitude, longitude, side_meters } = square
     const request = { latitude, longitude, side_meters, ...(day.value ? { day: day.value } : {}) }
-    const timeout = setTimeout(() => {
-      if (active !== controller) return
-      clear()
-      error.value = 'The imagery request timed out. Retry or choose a smaller area.'
-    }, 200_000)
     try {
       const response = await fetch(`${apiBase.replace(/\/$/, '')}/api/v1/observations`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -91,7 +86,6 @@ export function useObservation(square: Square) {
     } catch {
       if (!controller.signal.aborted) error.value = 'Observation unavailable. Check your connection and retry.'
     } finally {
-      clearTimeout(timeout)
       if (active === controller) {
         active = undefined
         pending.value = false

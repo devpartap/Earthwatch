@@ -26,7 +26,7 @@ Start with these experimental limits. Calibrate them using [benchmarks](verifica
 | Maximum span | 150 km |
 | Sample periods | 24 |
 | Remote reads per investigation | 500 MB |
-| Active execution including retries | 180 seconds |
+| Active execution including retries | 180 seconds by default (`INVESTIGATION_TIMEOUT_SECONDS`) |
 | Agent tool calls | 12 |
 | Retries per failed operation | 2 |
 | Concurrent investigations across workers | 2 |
@@ -34,3 +34,5 @@ Start with these experimental limits. Calibrate them using [benchmarks](verifica
 Estimate intersecting tiles, source windows, bands, dates, candidate scenes, pixel work, transfer and time. Bound catalogue pagination and check the estimate again after discovery. Deduct reusable measurements. Track real bytes, elapsed time and attempts during execution. Stop scheduling work at the limit and enforce timeouts on reads.
 
 Start at 10 m for small lakes. Benchmark 20 m for medium regions and 50–100 m for large features only when scientifically useful. Coarser output may still require full source reads. Offer a reduced scope, shorter interval or coarser resolution before changing the requested analysis. Never silently sample a subset and report it as the full region.
+
+For [quarterly history](analysis.md#quarterly-square-history), estimate two green, NIR and SCL windows per period before retrieval. Adjacent aligned tiles can contribute within one zone. Actual range reads including overlap share the 500 MB limit across all quarters and resumes.

@@ -4,6 +4,7 @@ const question = ref('')
 const { submitted, scope, target, region, message, pending, investigate, reset: resetPreview } = usePreflight()
 const chat = createChat(submitted, computed(() => scope.value?.observation), investigate)
 provide(chatKey, chat)
+provide("annualWater", computed(() => scope.value?.metric === "Annual mean visible open-water area" ? scope.value : undefined))
 const { busy, follow } = chat
 function reset() {
   chat.clear()

@@ -17,6 +17,8 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 import preflight
+from history import History, WaterSeries
+from execution import workflow
 from imagery import Unavailable
 from measurements import Selection, measure_water
 from preflight import FollowUp, ObservationScope, Rejection, run_preflight, suggest_region
@@ -158,3 +160,67 @@ for comparisons, ambiguous periods and unrelated tasks."""
     else:
         result.day = ""
     return result
+
+
+# Single-process anonymous checkpoints. The random token is a bearer capability.
+histories: dict[str, History] = {}
+
+
+class HistoryRequest(WaterSeries):
+    resume: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+
+@app.post("/api/v1/water-series")
+async def water_series(selection: HistoryRequest):
+    request = WaterSeries.model_validate(selection.model_dump(exclude={"resume"}))
+    token = selection.resume or uuid4().hex
+
+    def frame(kind, **fields):
+        return "data: " + json.dumps(dict(type=kind, **fields)) + "\n\n"
+
+    async def stream():
+        if not observation_slots.acquire(blocking=False):
+            yield frame("error", message="Two investigations are running. Retry shortly.")
+            return
+        job = None
+        started = monotonic()
+        try:
+            for key, old in list(histories.items()):
+                if old.expires < started:
+                    del histories[key]
+            if selection.resume:
+                saved = histories.get(token)
+                if not saved or saved.request != request or saved.expires == float("inf"):
+                    yield frame("error", message="Checkpoint expired, changed or still busy. Retry or edit area.")
+                    return
+                job = saved
+            else:
+                job = await run_in_threadpool(History, request)
+                if len(histories) >= 4:
+                    del histories[min(histories, key=lambda k: histories[k].expires)]
+                histories[token] = job
+            job.expires = float("inf")
+            job.reads.deadline = started + job.remaining
+            yield frame("started", token=token, rows=list(job.rows), total=job.total, epsg=job.epsg)
+            async for update in workflow.astream({"job": job}, stream_mode="updates"):
+                if "sample" in update:
+                    yield frame("quarter", row=update["sample"]["quarter"])
+                else:
+                    yield frame("complete", **update["report"]["result"])
+        except Unavailable as exc:
+            yield frame("error", message=str(exc), retryable=False)
+        except Exception as exc:
+            if job is not None and job.reads.deadline - monotonic() < 1:
+                yield frame("error", message="Time limit reached. Try a smaller square or fewer years.", retryable=False)
+                return
+            logging.getLogger("earthwatch").warning("history_failed error=%s", type(exc).__name__)
+            yield frame("error", message="Could not complete the history. Retry or reduce the area.")
+        finally:
+            if job is not None:
+                job.remaining -= monotonic() - started
+                job.expires = monotonic() + 900
+                job.reads.close()
+            observation_slots.release()
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control":"no-store", "X-Accel-Buffering": "no"})

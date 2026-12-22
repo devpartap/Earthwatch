@@ -129,7 +129,7 @@ def test_read_limits_and_failure():
     assert response.status_code == 503 and "private" not in response.text
 
 
-def test_synthetic_cog_reads_aligned_window_and_expands_scl(monkeypatch):
+def test_synthetic_cog_reads_aligned_window_and_expands_scl(monkeypatch, capsys):
     from rasterio.io import MemoryFile
     from rasterio.transform import from_origin
 
@@ -154,6 +154,34 @@ def test_synthetic_cog_reads_aligned_window_and_expands_scl(monkeypatch):
         assert fetch.call_count >= 2
         with pytest.raises(OSError, match="Misaligned"):
             imagery.read_band(reads, scene, "scl", 32643, (9990, 0, 10240, 40))
+
+
+        def stalled(url, start, length):
+            if start:
+                raise imagery.requests.ReadTimeout("private URL")
+            return ranges(url, start, length)
+
+        fetch.side_effect = stalled
+        with pytest.raises(imagery.requests.ReadTimeout):
+            imagery.read_band(reads, scene, "scl", 32643, (9980, 0, 10240, 40))
+        assert "Traceback" not in capsys.readouterr().err
+
+
+def test_range_timeout_retry(monkeypatch):
+    with imagery.Reads() as reads:
+        request = Mock(side_effect=[imagery.requests.ReadTimeout(), (b"x", 1)])
+        monkeypatch.setattr(reads, "_range", request)
+        assert reads.fetch_range("unused", 0, 1) == (b"x", 1)
+        assert request.call_count == 2
+
+        def stall(*args):
+            reads.deadline = imagery.monotonic() + 0.026
+            raise imagery.requests.ReadTimeout()
+
+        request.side_effect = stall
+        with pytest.raises(imagery.Unavailable, match="Time limit"):
+            reads.fetch_range("unused", 0, 1)
+        assert request.call_count == 3
 
 
 @pytest.mark.parametrize("end, start", [

@@ -26,16 +26,16 @@ Checked items have a working path. Scientific validation and broader coverage ha
 ## Phase 2 · Historical analysis
 
 - [ ] Validate thresholds across seasons against independently reviewed labels.
-- [ ] Combine adjacent tiles and deduplicate overlap.
-- [ ] Select quarterly observations by local coverage and date, logging rejected candidates.
-- [ ] Compare matched pixels and seasons, handle gaps and rank supported annual means.
-- [ ] Present a timeline and evidence for the minimum year or explain insufficient coverage.
+- [x] Combine adjacent tiles and deduplicate overlap.
+- [x] Select quarterly observations by local coverage and date, logging rejected candidates.
+- [x] Compare matched pixels and seasons, handle gaps and rank supported annual means.
+- [x] Present a timeline and evidence for the minimum year or explain insufficient coverage.
 
 ## Phase 3 · AI orchestration
 
-- [ ] Expose a typed water time-series tool with validated arguments and budgets.
-- [ ] Stream completed operations and support cancellation and resumption.
-- [ ] Give Gemini verified measurements and validate report numbers and citations.
+- [x] Expose a typed water time-series tool with validated arguments and budgets.
+- [x] Stream completed operations and support cancellation and resumption.
+- [x] Give Gemini verified measurements and validate report numbers and citations.
 
 ## Phase 4 · More investigations
 

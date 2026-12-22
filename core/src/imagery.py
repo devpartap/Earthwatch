@@ -1,6 +1,7 @@
 """Bounded reads of Earth Search Sentinel-2 COG windows."""
 
 import io
+import os
 import re
 from datetime import UTC, datetime, timedelta
 from time import monotonic
@@ -9,8 +10,16 @@ import numpy as np
 import rasterio as rio
 import requests
 from rasterio.windows import from_bounds
+from urllib3.exceptions import HTTPError, ReadTimeoutError
 
 from catalogue import SEARCH
+from preflight import config
+
+INVESTIGATION_TIMEOUT_SECONDS = int(os.getenv(
+    "INVESTIGATION_TIMEOUT_SECONDS", config.get("INVESTIGATION_TIMEOUT_SECONDS", "180")
+))
+if INVESTIGATION_TIMEOUT_SECONDS <= 0:
+    raise ValueError("INVESTIGATION_TIMEOUT_SECONDS must be positive")
 
 MAX_BYTES = 500_000_000
 BANDS = ("red", "green", "blue", "nir", "scl")
@@ -23,21 +32,28 @@ class Unavailable(Exception):
 class Reads(requests.Session):
     def __init__(self):
         super().__init__()
-        self.deadline = monotonic() + 180
+        self.deadline = monotonic() + INVESTIGATION_TIMEOUT_SECONDS
         self.downloaded = 0
-        self.stopped = None
 
     def timeout(self):
         remaining = self.deadline - monotonic()
-        if remaining <= 0:
-            self.stopped = Unavailable("Time limit reached. Try a smaller square.")
-            raise self.stopped
+        # Leave enough time for a round trip instead of issuing millisecond requests.
+        if remaining < 1:
+            raise Unavailable("Time limit reached. Try a smaller square or fewer years.")
         return min(remaining, 20)
 
     def fetch_range(self, url, start, length):
+        for attempt in range(2):
+            try:
+                return self._range(url, start, length)
+            except (requests.Timeout, ReadTimeoutError):
+                self.timeout()  # Translate an exhausted deadline before retrying.
+                if attempt:
+                    raise
+
+    def _range(self, url, start, length):
         if self.downloaded + length > MAX_BYTES:
-            self.stopped = Unavailable("Download limit reached. Try a smaller square.")
-            raise self.stopped
+            raise Unavailable("Download limit reached. Try a smaller square.")
         headers = {"Range": f"bytes={start}-{start + length - 1}", "Accept-Encoding": "identity"}
         with self.get(url, headers=headers, stream=True, timeout=self.timeout(), allow_redirects=False) as r:
             match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", r.headers.get("Content-Range", ""))
@@ -46,8 +62,11 @@ class Reads(requests.Session):
             first, last, size = map(int, match.groups())
             if first != start or last != min(start + length, size) - 1:
                 raise OSError("Incorrect range")
-            data = r.raw.read(last - first + 1)
-            self.downloaded += len(data)
+            try:
+                data = r.raw.read(last - first + 1)
+            finally:
+                # Include partial transfers when a response stalls mid-body.
+                self.downloaded += r.raw.tell()
             if len(data) != last - first + 1:
                 raise OSError("Incomplete range")
             return data, size
@@ -56,10 +75,11 @@ class Reads(requests.Session):
 class Cog(io.RawIOBase):
     """Seekable HTTP file so rasterio reads count against this request's budget."""
 
-    def __init__(self, reads, url):
+    def __init__(self, reads, url, header):
         self.reads, self.url = reads, url
         self.pos = 0
-        self.header, self.size = reads.fetch_range(url, 0, 65536)
+        self.header, self.size = header
+        self.failure = None
 
     def readable(self):
         return True
@@ -76,18 +96,23 @@ class Cog(io.RawIOBase):
 
     def readinto(self, buffer):
         length = min(len(buffer), self.size - self.pos)
-        if length <= 0:
+        if length <= 0 or self.failure is not None:
             return 0
         if self.pos < len(self.header):
             data = self.header[self.pos:self.pos + length]
         else:
-            data, _ = self.reads.fetch_range(self.url, self.pos, length)
+            try:
+                data, _ = self.reads.fetch_range(self.url, self.pos, length)
+            except (Unavailable, OSError, HTTPError) as exc:
+                # Never let Python exceptions escape through GDAL's C callback.
+                self.failure = exc
+                return 0
         buffer[:len(data)] = data
         self.pos += len(data)
         return len(data)
 
 
-def covering_scenes(reads, bbox, start, end, epsg, extent):
+def covering_scenes(reads, bbox, start, end, epsg, extent, *, partial=False):
     payload = dict(collections=["sentinel-2-l2a"], bbox=bbox, limit=100,
                    datetime=f"{start}T00:00:00Z/{end}T23:59:59.999Z")
     scenes = []
@@ -115,9 +140,9 @@ def covering_scenes(reads, bbox, start, end, epsg, extent):
         rows, cols = grid["proj:shape"]
         dx, _, x, _, dy, y = grid["proj:transform"][:6]
         left, bottom, right, top = extent
-        if x <= left and y >= top and x + cols * dx >= right and y + rows * dy <= bottom:
+        if partial or (x <= left and y >= top and x + cols * dx >= right and y + rows * dy <= bottom):
             compatible.append(scene)
-    if scenes and not compatible:
+    if scenes and not compatible and not partial:
         raise Unavailable("No single compatible tile covers this square. Try a smaller square or another date.")
 
     def rank(scene):
@@ -156,18 +181,24 @@ def read_band(reads, scene, key, epsg, extent):
     if not re.fullmatch(r"https://sentinel-cogs\.s3\.us-west-2\.amazonaws\.com/sentinel-s2-l2a-cogs/[\w/.-]+\.tif", url):
         raise OSError("Unexpected asset source")
 
+    header = reads.fetch_range(url, 0, 65536)
+    handles = []
+
     def opener(path, mode="rb"):
         if str(path) != "band.tif":
             raise FileNotFoundError
-        return io.BufferedReader(Cog(reads, url), buffer_size=65536)
+        handle = Cog(reads, url, header)
+        handles.append(handle)
+        return io.BufferedReader(handle, buffer_size=65536)
 
     try:
         with rio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
             values = read_window(opener, key, epsg, extent)
     finally:
-        # GDAL can wrap exceptions from Python file callbacks as raster read errors.
-        if reads.stopped:
-            raise reads.stopped
+        # Discard partial pixels even if GDAL tolerated the short read.
+        for handle in handles:
+            if handle.failure is not None:
+                raise handle.failure from None
     if key == "scl":
         return values.repeat(2, axis=0).repeat(2, axis=1)
     return reflectance(values, asset["raster:bands"][0], scene["properties"]["earthsearch:boa_offset_applied"])

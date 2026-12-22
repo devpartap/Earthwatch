@@ -5,6 +5,7 @@ import type { MapTarget, Region } from '../composables/usePreflight'
 
 const { map, region, target } = defineProps<{ map: LibreMap, region: Region, target: MapTarget }>()
 const { requested } = inject(chatKey)!
+const annual = inject<ComputedRef<{ first_year: number, last_year: number } | undefined>>('annualWater')!
 const corners = ['nw', 'ne', 'se', 'sw']
 const emit = defineEmits<{ reset: [bounds?: Square['bounds']] }>()
 const confirmed = shallowRef<Square>()
@@ -115,13 +116,34 @@ onBeforeUnmount(() => {
         <rect width="100%" height="100%" pathLength="1" />
       </svg>
       <div v-if="processing" class="satellite-scan" aria-hidden="true">
-        <div class="satellite-orbit">
-          <div class="satellite-track" />
-          <div class="satellite-pass">
-            <div class="sensor-swath" />
-            <img class="satellite" src="/sentinel-satellite.webp" alt="" width="512" height="190" draggable="false">
-          </div>
-        </div>
+        <svg viewBox="0 0 320 320" width="100%" height="100%" preserveAspectRatio="none">
+          <defs>
+            <pattern id="survey-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+              <path d="M20 0H0V20" fill="none" stroke="#88ffdf" stroke-opacity=".32" />
+            </pattern>
+            <linearGradient id="trail" x2="0" y2="1">
+              <stop stop-color="#57f9d1" stop-opacity="0" />
+              <stop offset="1" stop-color="#57f9d1" stop-opacity=".38" />
+            </linearGradient>
+          </defs>
+          <g transform="rotate(19 160 160)">
+            <path d="M160 -80V400" stroke="white" stroke-opacity=".55" stroke-dasharray="3 5" />
+            <g class="flyby">
+              <path d="M-50 -420H370V0H-50Z" fill="url(#survey-grid)" />
+              <path d="M-50 -140H370V0H-50Z" fill="url(#trail)" />
+              <path d="M-50 0H370" stroke="#caffed" stroke-width="1.5" />
+              <path d="M160 -52L60 0H260Z" fill="#abffea" opacity=".23" />
+              <g transform="translate(160 -56)" stroke="#d6efff" stroke-linejoin="round">
+                <path d="M-42 0H42" stroke-width="3"/>
+                <path d="M-47 -8H-14V8H-47Z M14 -8H47V8H14Z" fill="#16437a"/>
+                <path d="M-36 -8V8M-25 -8V8M25 -8V8M36 -8V8M-47 0H-14M14 0H47" opacity=".65"/>
+                <path d="M-10 -10H10V8L5 13H-5L-10 8Z" fill="#dfa849"/>
+                <path d="M-10 -10L-6 -15H9L10 -10Z" fill="#fff4dc"/>
+                <circle r="6" fill="#113047"/><circle r="2" fill="#84ffe4"/>
+              </g>
+            </g>
+          </g>
+        </svg>
       </div>
       <template v-if="!confirmed">
         <button class="interior" aria-label="Move selection with arrow keys" @pointerdown="start($event)" @keydown="nudge($event)" />
@@ -142,6 +164,7 @@ onBeforeUnmount(() => {
       <h2 class="font-semibold mt-1" role="status">
         <template v-if="requested === 'recent'">Find a clear view from the last three months?</template>
         <template v-else-if="requested">Measure water on {{ requested }} UTC?</template>
+        <template v-else-if="annual">Compare quarterly water in this square, {{ annual.first_year }}–{{ annual.last_year }}?</template>
         <template v-else>Annual analysis is a preview. Search for a recent water observation instead?</template>
       </h2>
       <div class="flex flex-wrap justify-between items-center gap-2 mt-2">
@@ -149,7 +172,7 @@ onBeforeUnmount(() => {
         <div class="flex gap-1 ml-auto">
           <button class="btn btn-sm btn-ghost rounded-full" @click="reset">Reset</button>
           <button class="btn btn-sm btn-primary rounded-full px-5" :disabled="oversized || selection.side_meters < 10" @click="confirmed = selection; details = false">
-            {{ requested ? 'Confirm area' : 'Find recent water view' }}
+            {{ requested || annual ? 'Confirm area' : 'Find recent water view' }}
           </button>
         </div>
       </div>
@@ -160,7 +183,9 @@ onBeforeUnmount(() => {
         <p v-if="selection.side_meters < 10" role="alert">Choose at least 10 m per side.</p>
       </div>
     </section>
-    <WaterObservation v-if="confirmed" :square="confirmed" :map="map" :name="target.name"
+    <WaterHistory v-if="confirmed && annual" :square="confirmed" :years="annual" :name="target.name"
+      :dimensions="dimensions" @edit="edit" @processing="processing = $event" />
+    <WaterObservation v-else-if="confirmed" :square="confirmed" :map="map" :name="target.name"
       :dimensions="dimensions" :credits="credits" @edit="edit" @reset="reset" @processing="processing = $event" />
   </Teleport>
 </template>
@@ -201,44 +226,14 @@ onBeforeUnmount(() => {
 .satellite-scan {
   position: absolute; inset: 0; overflow: hidden; pointer-events: none;
 }
-.satellite-orbit {
-  position: absolute; width: 145%; height: 145%; left: 50%; top: 50%;
-  transform: translate(-50%, -50%) rotate(-22deg);
+.flyby { transform: translateY(190px); filter: drop-shadow(0 3px 4px #00182a66); }
+@media (prefers-reduced-motion: no-preference) {
+  .flyby { animation: survey 6s -2s linear infinite; }
 }
-.satellite-track {
-  position: absolute; top: 0; bottom: 0; left: 50%;
-  border-left: 1px dashed #ffffff40;
-}
-.satellite-pass {
-  --craft-width: clamp(94px, 13vw, 148px);
-  position: absolute; left: 0; right: 0; top: 50%; height: 1px;
-  animation: satellite-overpass 7s -2s linear infinite;
-}
-.sensor-swath {
-  position: absolute; left: 0; right: 0; bottom: 0; height: 42px;
-  border-bottom: 1px solid #e2fff4b3;
-  background: linear-gradient(transparent, #b2e4d035);
-}
-.sensor-swath::before {
-  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 76px;
-  clip-path: polygon(50% 0, 100% 100%, 0 100%);
-  background: linear-gradient(#e9fff50d, #a7e4d419);
-}
-.satellite {
-  position: absolute; width: var(--craft-width); height: auto;
-  left: calc(50% - var(--craft-width) * .12); bottom: 64px;
-  filter: drop-shadow(2px 5px 5px #0008);
-}
-@keyframes satellite-overpass {
-  0% { top: 0; opacity: 0; }
-  13% { opacity: 1; }
-  86% { opacity: 1; }
-  100% { top: 100%; opacity: 0; }
-}
-@media (max-width: 799px) {
-  .satellite { bottom: 38px; }
-  .sensor-swath { height: 27px; }
-  .sensor-swath::before { height: 48px; }
+@keyframes survey {
+  0% { transform: translateY(-50px); }
+  88% { opacity: 1; }
+  100% { transform: translateY(475px); opacity: 0; }
 }
 .region-box button { position: absolute; pointer-events: auto; touch-action: none; }
 .region-box button:focus-visible { outline: 3px solid #38bdf8; }

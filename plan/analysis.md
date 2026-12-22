@@ -48,3 +48,9 @@ Request Sentinel-2 B11 (SWIR1, Earth Search `swir16`) only for a selected method
 Keep NDWI as the first ranking method. Require held-out evidence before changing methods. Validate built-up and exposed ground against independent labels across seasons before reporting urban growth. Compare with [Dynamic World](https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_DYNAMICWORLD_V1) as a candidate classifier if needed. Neither an index cutoff nor a second model provides ground truth.
 
 Defer depth and soil quality. Keep water level, volume, drought and causal claims outside this capability.
+
+## Quarterly square history
+
+After annual water preflight, use the confirmed square on one fixed 10 m projected grid. Group same-day Sentinel-2 tiles by platform and orbit, using datatake or individual scene when orbit metadata is missing. Only aligned tiles in the selected UTM zone qualify. Screen up to two acquisitions per quarter by lowest worst-tile cloud fraction then midpoint distance, with at most four tiles per acquisition. Fill each pixel from the first usable scene in ID order. Prefer the largest usable NDWI footprint, then proximity to mid-quarter. Keep rejected candidates and distinguish unscreened dates.
+
+Use SCL 4–6 and NDWI > 0. A gap removes that season from every year. Intersect valid pixels across all remaining samples. Below 80% common coverage withhold means. Otherwise show equally weighted matched-season means and report all tied annual minima only for multiple complete years. These are provisional engineering choices. Independent seasonal reference labels are still missing. The selected square can include other water or miss part of the named feature. Quarterly samples cannot establish volume, drought or daily extrema.

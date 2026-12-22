@@ -55,3 +55,13 @@ These proposed routes use a new API version. Creation returns HTTP 202 with the 
 | GET /healthz | Check service health |
 
 Keep frontend types aligned with OpenAPI. Scope private records to the requesting session. Make retries idempotent. On timeout, return verified partial evidence and identify skipped work. Never invent progress or imply a cached observation was downloaded live.
+
+## Anonymous quarterly water history
+
+POST /api/v1/water-series accepts latitude, longitude, side_meters, first_year and last_year with an optional opaque resume token. The same India and square checks apply. Allow one to six complete years, a 500 MB read counter, an active time budget set by `INVESTIGATION_TIMEOUT_SECONDS` (default 180 seconds) and two concurrent operations shared with single observations. Check estimated windows before discovery. LangGraph schedules one quarter at a time and a final comparison.
+
+The SSE data field contains JSON. A started frame gives the token, restored rows, total grid pixels and EPSG. Each quarter frame carries one row with year, quarter, usable pixels, rejected candidates and, where available, day, scenes and water_km2. Complete returns common_pixels, matched quarters, matched km² by zero-based row index, means by year, minima and verification status. A unique minimum includes quarter citations. Send only Python means and quarter measurements to the existing model pool and accept an exact structured match. Otherwise retain Python results. An error frame carries a safe message.
+
+Disconnect to cancel. An in-flight read can finish. Repost identical inputs with resume to reuse completed quarters and the remaining budgets. Allow two retries per interrupted quarter. Tokens are held in the mounted panel. A single server process keeps up to four histories in memory, expiring inactive tokens after 15 minutes or earlier under pressure. Restart loses checkpoints.
+
+A terminal water-series error includes `retryable: false`. Keep completed quarters visible and offer area editing. Stop before starting a read with less than one second left. Retry a timed-out imagery range once within the original limits.

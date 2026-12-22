@@ -27,6 +27,7 @@ Set the server variables in the ignored `core/.env` or the process environment. 
 GOOGLE_API_KEY=your_key_here
 INDIA_ONLY=true
 MAX_BBOX_KM=100
+INVESTIGATION_TIMEOUT_SECONDS=180
 ```
 
 From `core/`, run `uv sync --locked`, then `uv run uvicorn api:app --app-dir src --reload`. Check [health](http://127.0.0.1:8000/healthz) and [OpenAPI](http://127.0.0.1:8000/docs). Run offline tests with `uv run --locked --offline pytest -q` after syncing.
@@ -109,7 +110,7 @@ curl -sS http://127.0.0.1:8000/api/v1/observations \
   -o /tmp/earthwatch-observation.json
 ```
 
-Set `MAX_BBOX_KM=100` locally or use a smaller value such as `10` on a hosted instance. This is the maximum **side length** in whole kilometres from 1 through 100. The default is 100. Restart FastAPI after changing it. The minimum measurement side is 10 m. A square within the limit can still exceed the 500 MB budget, cross a tile edge or fall outside the supported boundary. Run one API process with up to two concurrent observations. The 180-second deadline is checked between operations and limits read timeouts.
+Set `MAX_BBOX_KM=100` locally or use a smaller value such as `10` on a hosted instance. This is the maximum **side length** in whole kilometres from 1 through 100. The default is 100. Restart FastAPI after changing it. The minimum measurement side is 10 m. A square within the limit can still exceed the 500 MB budget, cross a tile edge or fall outside the supported boundary. Run one API process with up to two concurrent observations. Set `INVESTIGATION_TIMEOUT_SECONDS` in `core/.env` to a positive whole number (default 180) and restart FastAPI. This applies to single observations and quarterly histories, including retries and resumes. The deadline is checked between operations and limits read timeouts.
 
 The server rebuilds the WGS84 square and checks it against [Natural Earth 1:10m admin 0 countries](https://github.com/nvkelso/natural-earth-vector/blob/9380cca83db5f9aef52d5e762765100745f84b27/geojson/ne_10m_admin_0_countries.geojson). The bundled [India geometry](src/india.geojson) is the unmodified geometry of the public-domain `ADM0_A3=IND` feature extracted on 2026-12-22. To accommodate coastal lakes and backwaters, squares may extend outside that polygon when their centre lies within 10 km of it and no foreign land overlaps the square. The [foreign land geometry](src/foreign_land.geojson) is the union of other country features clipped to India's bounding box with a one-degree margin, from the same release. This generalized coverage filter can have errors near borders and coasts. The measurement includes coastal water within the selected square. International preview mode does not widen imagery access.
 

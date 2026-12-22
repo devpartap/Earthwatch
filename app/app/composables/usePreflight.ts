@@ -69,7 +69,7 @@ function parseEvent(data: string): PreflightEvent {
   throw new InvalidPreview('Invalid event payload')
 }
 
-async function* readEvents(body: ReadableStream<BufferSource>): AsyncGenerator<PreflightEvent> {
+export async function* readEvents<T>(body: ReadableStream<BufferSource>, parse: (data: string) => T): AsyncGenerator<T> {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader()
   let pending = ''
   try {
@@ -83,7 +83,7 @@ async function* readEvents(body: ReadableStream<BufferSource>): AsyncGenerator<P
           .filter(line => line.startsWith('data:'))
           .map(line => line.slice(5))
           .join('\n')
-        if (data) yield parseEvent(data)
+        if (data) yield parse(data)
       }
     }
   } finally {
@@ -158,7 +158,7 @@ export function usePreflight() {
       }
       if (!response.body || !/^text\/event-stream(?:;|$)/i.test(response.headers.get('content-type') ?? ''))
         throw new InvalidPreview('Expected an SSE response')
-      for await (const event of readEvents(response.body)) {
+      for await (const event of readEvents(response.body, parseEvent)) {
         if (signal.aborted) return
         log.info('Event received', { type: event.type })
         switch (event.type) {
