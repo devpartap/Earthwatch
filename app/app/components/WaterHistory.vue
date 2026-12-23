@@ -4,7 +4,7 @@ import type { Analysis, Period } from '../composables/usePreflight'
 import type { Square } from '../utils/square'
 
 const props = defineProps<{ analysis: Analysis, map: LibreMap, credits: string, square: Square, years: Period, name: string, dimensions: string }>()
-const emit = defineEmits<{ edit: [], processing: [boolean] }>()
+const emit = defineEmits<{ edit: [] }>()
 const label = props.analysis === 'vegetation' ? 'Green cover' : 'Visible water'
 const indices = props.analysis === 'combined' ? 'NDWI + NDVI' : props.analysis === 'vegetation' ? 'NDVI' : 'NDWI'
 type Comparison = { green_km2: number, unclear_km2: number, water_to_green: number | null }
@@ -98,7 +98,6 @@ async function run() {
   controller = new AbortController()
   const { signal } = controller
   running.value = true
-  emit('processing', true)
   message.value = ''
   try {
     const response = await fetch(apiBase.replace(/\/$/, '') + '/api/v1/water-series', {
@@ -128,7 +127,6 @@ async function run() {
     message.value = signal.aborted ? 'Paused. Resume from the last completed quarter.' : 'History interrupted. Please retry.'
   } finally {
     running.value = false
-    emit('processing', false)
   }
 }
 onMounted(run)
@@ -136,7 +134,7 @@ onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>
-  <WaterPanel ref="report" :map="map" :square="square" :name="name">
+  <WaterPanel ref="report" :processing="running" :map="map" :square="square" :name="name">
     <template #subtitle>
       {{ periodLabel(years) }} · Quarterly {{ indices }}
     </template>

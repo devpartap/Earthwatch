@@ -7,7 +7,7 @@ import type { Square } from '../utils/square'
 const { landIndices, analysis, map, square, dimensions, name, credits } = defineProps<{
   landIndices: boolean, analysis: Analysis, map: LibreMap, square: Square, dimensions: string, name: string, credits: string
 }>()
-const emit = defineEmits<{ edit: [], reset: [], processing: [value: boolean] }>()
+const emit = defineEmits<{ edit: [], reset: [] }>()
 const { day, result, pending, error, nearby, measure } = useObservation(square, analysis, landIndices)
 const { layer, opacity, visible, status } = useObservationLayers(map, result)
 const { hectares, area } = useArea()
@@ -27,7 +27,6 @@ const editingDate = ref(false)
 const dateInput = useTemplateRef('dateInput')
 const { chat, ask, thinking, turns, archive, selectionReason } = useFollowUp(name, result, choose, rerun)
 const { currentQuestion } = chat
-watch(pending, value => emit('processing', value))
 watchEffect(() => {
   chat.busy.value = pending.value || thinking.value
   chat.follow.value = result.value ? ask : undefined
@@ -73,7 +72,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <WaterPanel ref="report" :map="map" :square="square" :name="name">
+  <WaterPanel ref="report" :processing="pending" :map="map" :square="square" :name="name">
     <template #subtitle>
       {{ result ? formatDay(result.acquired) + ' · ' + (visible && opacity ? layers[layer] : 'Overlay hidden') : pending ? 'Measuring cover…' : error ? 'Observation unavailable' : 'Single observation' }}
     </template>

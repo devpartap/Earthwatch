@@ -13,7 +13,6 @@ const corners = ['nw', 'ne', 'se', 'sw']
 const emit = defineEmits<{ reset: [bounds?: Square['bounds']] }>()
 const confirmed = shallowRef<Square>()
 const details = ref(false)
-const processing = ref(false)
 const { latitude, longitude, side_meters, bounds } = region
 const initial = { latitude, longitude, side_meters, bounds: { ...bounds } }
 const selection = shallowRef<Square>(initial)
@@ -30,6 +29,7 @@ const credits = [...new Set([
   target.attribution, region.attribution,
 ].filter(Boolean))].join(' · ').replace(' · https://www.openstreetmap.org/copyright', '')
 const rect = ref({ x: 0, y: 0, w: 0, h: 0 })
+provide('regionRect', rect)
 const boxStyle = computed(() => ({
   left: rect.value.x + 'px', top: rect.value.y + 'px',
   width: rect.value.w + 'px', height: rect.value.h + 'px',
@@ -43,7 +43,6 @@ function project() {
 }
 
 function edit() {
-  processing.value = false
   confirmed.value = undefined
   emit('reset', selection.value.bounds)
 }
@@ -113,41 +112,11 @@ onBeforeUnmount(() => {
 <template>
   <!-- Keep wheel zoom on the map, but isolate selection drags from its pan handlers. -->
   <Teleport :to="map.getCanvasContainer()">
-    <div class="region-box" :class="{ confirmed, processing }" :style="boxStyle"
+    <div class="region-box" :class="{ confirmed }" :style="boxStyle"
       @mousedown.stop @touchstart.stop @dblclick.stop @pointermove="move" @lostpointercapture="drag = undefined">
       <svg class="region-outline" aria-hidden="true">
         <rect width="100%" height="100%" pathLength="1" />
       </svg>
-      <div v-if="processing" class="satellite-scan" aria-hidden="true">
-        <svg viewBox="0 0 320 320" width="100%" height="100%" preserveAspectRatio="none">
-          <defs>
-            <pattern id="survey-grid" width="20" height="20" patternUnits="userSpaceOnUse">
-              <path d="M20 0H0V20" fill="none" stroke="#88ffdf" stroke-opacity=".32" />
-            </pattern>
-            <linearGradient id="trail" x2="0" y2="1">
-              <stop stop-color="#57f9d1" stop-opacity="0" />
-              <stop offset="1" stop-color="#57f9d1" stop-opacity=".38" />
-            </linearGradient>
-          </defs>
-          <g transform="rotate(19 160 160)">
-            <path d="M160 -80V400" stroke="white" stroke-opacity=".55" stroke-dasharray="3 5" />
-            <g class="flyby">
-              <path d="M-50 -420H370V0H-50Z" fill="url(#survey-grid)" />
-              <path d="M-50 -140H370V0H-50Z" fill="url(#trail)" />
-              <path d="M-50 0H370" stroke="#caffed" stroke-width="1.5" />
-              <path d="M160 -52L60 0H260Z" fill="#abffea" opacity=".23" />
-              <g transform="translate(160 -56)" stroke="#d6efff" stroke-linejoin="round">
-                <path d="M-42 0H42" stroke-width="3"/>
-                <path d="M-47 -8H-14V8H-47Z M14 -8H47V8H14Z" fill="#16437a"/>
-                <path d="M-36 -8V8M-25 -8V8M25 -8V8M36 -8V8M-47 0H-14M14 0H47" opacity=".65"/>
-                <path d="M-10 -10H10V8L5 13H-5L-10 8Z" fill="#dfa849"/>
-                <path d="M-10 -10L-6 -15H9L10 -10Z" fill="#fff4dc"/>
-                <circle r="6" fill="#113047"/><circle r="2" fill="#84ffe4"/>
-              </g>
-            </g>
-          </g>
-        </svg>
-      </div>
       <template v-if="!confirmed">
         <button class="interior" aria-label="Move selection with arrow keys" @pointerdown="start($event)" @keydown="nudge($event)" />
         <button v-for="corner in corners" :key="corner" class="handle" :class="corner"
@@ -197,9 +166,9 @@ onBeforeUnmount(() => {
       </div>
     </section>
     <WaterHistory :analysis="analysis" :map="map" :credits="credits" v-if="confirmed && annual" :square="confirmed" :years="annual" :name="target.name"
-      :dimensions="dimensions" @edit="edit" @processing="processing = $event" />
+      :dimensions="dimensions" @edit="edit" />
     <WaterObservation :land-indices="landIndices" :analysis="analysis" v-else-if="confirmed" :square="confirmed" :map="map" :name="target.name"
-      :dimensions="dimensions" :credits="credits" @edit="edit" @reset="reset" @processing="processing = $event" />
+      :dimensions="dimensions" :credits="credits" @edit="edit" @reset="reset" />
   </Teleport>
 </template>
 
@@ -213,7 +182,7 @@ onBeforeUnmount(() => {
   position: absolute;
   pointer-events: none;
   color: white;
-  background: #38bdf821;
+  background: #ffffff18;
   animation: region-fill .65s ease-out .35s backwards;
   transition: background .3s, color .3s;
 }
@@ -233,21 +202,9 @@ onBeforeUnmount(() => {
 }
 @keyframes region-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes region-fill { from { background: transparent; } }
-.region-box.confirmed { color: #7fffd5; background: transparent; }
+.region-box.confirmed { background: transparent; }
 .destination:has(.confirmed) .destination-point { visibility: hidden; }
-.region-box.confirmed rect { animation: none; }
-.satellite-scan {
-  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
-}
-.flyby { transform: translateY(190px); filter: drop-shadow(0 3px 4px #00182a66); }
-@media (prefers-reduced-motion: no-preference) {
-  .flyby { animation: survey 6s -2s linear infinite; }
-}
-@keyframes survey {
-  0% { transform: translateY(-50px); }
-  88% { opacity: 1; }
-  100% { transform: translateY(475px); opacity: 0; }
-}
+.region-box.confirmed rect { animation: none; stroke-width: 2.5; }
 .region-box button { position: absolute; pointer-events: auto; touch-action: none; }
 .region-box button:focus-visible { outline: 3px solid #38bdf8; }
 .region-box .interior { inset: 0; cursor: move; }

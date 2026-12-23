@@ -2,7 +2,7 @@
 import type { Map as LibreMap } from 'maplibre-gl'
 import type { Square } from '../utils/square'
 
-const { map, square, name } = defineProps<{ map: LibreMap, square: Square, name: string }>()
+const { map, square, name, processing } = defineProps<{ map: LibreMap, square: Square, name: string, processing: boolean }>()
 const collapsed = ref(false)
 const panel = useTemplateRef('panel')
 const body = useTemplateRef('body')
@@ -20,7 +20,7 @@ function frame() {
       left: side ? space.right + 30 : 22,
       right: side ? 46 : 22,
       // fitBounds adds the chat camera padding, which is no longer needed here.
-      bottom: (side ? 52 : h - space.top + 18) - (map.getPadding().bottom ?? 0),
+      bottom: (side ? 52 : h - space.top + (processing ? 56 : 18)) - (map.getPadding().bottom ?? 0),
     },
   })
 }
@@ -34,6 +34,7 @@ async function showLatest() {
   body.value?.scrollTo(0, body.value.scrollHeight)
 }
 defineExpose({ refresh, showLatest })
+watch(() => processing, active => { if (active) refresh() }, { flush: 'post' })
 watch(collapsed, refresh, { flush: 'post' })
 onMounted(() => {
   frame()
@@ -43,7 +44,7 @@ onBeforeUnmount(() => { map.off('resize', frame) })
 </script>
 
 <template>
-  <section ref="panel" class="observation" aria-label="Satellite report">
+  <section ref="panel" class="observation" :class="{ processing }" aria-label="Satellite report">
     <div class="flex items-center gap-2 px-4 py-3">
       <button class="flex-1 min-w-0 text-left" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
         <span class="block truncate text-base font-semibold" :title="name">{{ name }}</span>
@@ -62,6 +63,9 @@ onBeforeUnmount(() => { map.off('resize', frame) })
       <slot />
     </div>
   </section>
+  <Teleport v-if="processing && panel" :to="map.getCanvasContainer()">
+    <SatellitePass :panel="panel" />
+  </Teleport>
 </template>
 
 <style>
@@ -119,6 +123,11 @@ main.active .composer:has(.observation) {
 @media (max-width: 799px) and (min-height: 521px), (orientation: portrait) and (max-width: 799px) {
   main.active .composer:has(.observation) { left: 50%; translate: -50% 0; width: min(430px,96vw); }
   .observation { max-height: 43dvh; }
+  @media (max-height: 740px) {
+    .observation.processing { max-height: 31dvh; }
+    .observation.processing .summary { display: none; }
+    .observation.processing .bubble { margin-bottom: 6px; padding: 5px 10px; }
+  }
 }
 @media (max-height: 520px) and (orientation: landscape) {
   main.active .composer:has(.observation) { left: 8px; bottom: 30px; }
