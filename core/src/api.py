@@ -16,12 +16,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-import preflight
-from history import History, WaterSeries
-from execution import workflow
-from imagery import Unavailable
-from measurements import ObservationSelection, measure_water
-from preflight import FollowUp, ObservationScope, Rejection, run_preflight, suggest_region
+from investigation import preflight
+from analysis.history import History, WaterSeries
+from investigation.execution import workflow
+from satellite.imagery import Unavailable
+from analysis.measurements import ObservationSelection, measure_water
+from investigation.preflight import FollowUp, ObservationScope, Rejection, run_preflight, suggest_region
 
 app = FastAPI(title="EarthWatch")
 app.add_middleware(
@@ -158,6 +158,10 @@ for urban growth, comparisons, ambiguous periods and unrelated tasks."""
     result = await preflight.interpret(inquiry.model_dump_json(), prompt, log, FollowUp)
     if isinstance(result, Rejection):
         return JSONResponse(result.model_dump(), result.status)
+    if result.action in ("recent", "date") and not preflight.matches_explicit_day(
+        inquiry.question, result.day if result.action == "date" else ""
+    ):
+        return JSONResponse({"message": "Please confirm one date in YYYY-MM-DD format."}, 422)
     if result.action == "date":
         if not preflight.observation_day(result.day):
             return JSONResponse({"message": "Choose a day from 2016 through today."}, 422)

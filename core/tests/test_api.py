@@ -7,8 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api
-import model_pool
-import preflight
+from investigation import model_pool
+from investigation import preflight
 
 client = TestClient(api.app)
 url = "/api/v1/investigations"
@@ -160,7 +160,7 @@ def test_model_cannot_silently_drop_a_known_place():
 @pytest.fixture
 def search(monkeypatch, model):
     import httpx
-    from nominatim import Geocoder
+    from investigation.nominatim import Geocoder
 
     model.ainvoke.return_value["parsed"].update(location="Chilika Lake")
     monkeypatch.setattr(preflight, "geocoder", Geocoder("https://test.invalid/search"))
@@ -682,6 +682,7 @@ def test_observation_analysis(model, objective, analysis):
 
 @pytest.mark.parametrize("phrase,latest", [
     ("2024 vs in 2020", 2024), ("2023 versus 2020", 2023),
+    ("2020 vs.2024", 2024), ("2020vs2024", 2024), ("2020 compared to that in 2024", 2024),
     ("2020 compared with 2024", 2024), ("2020 vs. 2025", 2025),
 ])
 def test_pair_checks_only_named_years(model, search, phrase, latest):
@@ -710,3 +711,20 @@ def test_inclusive_range_still_checks_every_year(model, question):
     scope, _, _ = events(question)
     assert not scope["endpoints_only"] and scope["quarters"] == 20
     assert preflight.missing_quarters.await_args.args[2:] == (2020, 2024)
+
+
+@pytest.mark.parametrize("observation", ["2024-05-15", "annual", "2024-03-01"])
+def test_explicit_iso_day_cannot_be_replaced(model, observation):
+    model.ainvoke.return_value["parsed"].update(
+        objective="visible_water_area", observation=observation, first_year=2024, last_year=2024,
+    )
+    refusal, = events("Dal Lake water on 2024-05-14")
+    assert refusal["type"] == "unsupported"
+    preflight.missing_quarters.assert_not_awaited()
+
+
+def test_follow_up_preserves_explicit_day(model):
+    model.ainvoke.return_value["parsed"] = dict(action="date", day="2024-05-15")
+    body = dict(question="Show 2024-05-14", place="Dal Lake",
+                acquired="2024-05-10T05:00:00Z", history=[])
+    assert client.post("/api/v1/follow-ups", json=body).status_code == 422

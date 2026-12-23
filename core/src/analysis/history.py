@@ -10,9 +10,9 @@ from pydantic import Field, model_validator
 from rasterio.features import geometry_mask
 from rasterio.transform import from_origin
 
-from catalogue import FIRST_FULL_YEAR
-from imagery import INVESTIGATION_TIMEOUT_SECONDS, MAX_BYTES, Reads, Unavailable, covering_scenes, read_band
-from measurements import GREEN_THRESHOLD, Selection, areas, classify, png, previews, study_grid
+from satellite.catalogue import FIRST_FULL_YEAR
+from satellite.imagery import INVESTIGATION_TIMEOUT_SECONDS, MAX_BYTES, Reads, Unavailable, covering_scenes, read_band
+from analysis.measurements import GREEN_THRESHOLD, Selection, areas, classify, png, previews, study_grid
 
 
 class WaterSeries(Selection):

@@ -6,9 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api
-import history
-import preflight
-from execution import Finding
+from analysis import history
+from investigation import preflight
+from investigation.execution import Finding
 
 args = {
     "latitude": 34.09722,

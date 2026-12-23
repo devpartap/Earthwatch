@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from catalogue import SEARCH, missing_quarters
+from satellite.catalogue import SEARCH, missing_quarters
 
 
 def page(months, more=False):

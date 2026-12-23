@@ -18,9 +18,9 @@ from google.genai.errors import APIError
 from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from catalogue import FIRST_FULL_YEAR, missing_quarters
-from model_pool import reserve
-from nominatim import ATTRIBUTION, PUBLIC_URL, Geocoder, PlaceKind
+from satellite.catalogue import FIRST_FULL_YEAR, missing_quarters
+from investigation.model_pool import reserve
+from investigation.nominatim import ATTRIBUTION, PUBLIC_URL, Geocoder, PlaceKind
 
 
 Analysis = Literal["water", "vegetation", "combined"]
@@ -110,7 +110,7 @@ class FollowUp(BaseModel):
     day: str
 
 
-config = dotenv_values(Path(__file__).resolve().parents[1] / ".env")
+config = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
 
 
 def india_only_enabled() -> bool:
@@ -286,6 +286,11 @@ async def interpret(question: str, prompt: str, log: logging.LoggerAdapter,
     return reject("EarthWatch couldn't check your question. Please try again later.", 503)
 
 
+def matches_explicit_day(question: str, observation: str) -> bool:
+    days = set(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", question))
+    return not days or days == {observation}
+
+
 def observation_day(value: str) -> date | None:
     try:
         day = date.fromisoformat(value)
@@ -360,7 +365,11 @@ Never invent a specific day for a year or a range."""
     if intent.objective in REASONS:
         return reject(REASONS[intent.objective])
 
+    if not matches_explicit_day(text, intent.observation):
+        return reject("I couldn't confirm the date. Please ask for one day in YYYY-MM-DD format.")
+
     # Never silently clip explicit years, even if the model normalizes the dates.
+    text = re.sub(r"(?<=\d)(vs\.?)(?=\d)", r" \1 ", text)
     years = {int(y) for y in re.findall(r"\b[12]\d{3}\b", text)}
     # Preserve explicit year pairs even if the model returns them in spoken order.
     # The comparison must connect years, not metrics like "water vs vegetation".
@@ -368,7 +377,7 @@ Never invent a specific day for a year or a range."""
     if re.search(r"\bcompare\b", text):
         connector += r"|and|with"
     endpoints_only = len(years) == 2 and bool(re.search(
-        rf"\b\d{{4}}\s+(?:{connector})\s+(?:in\s+)?\d{{4}}\b(?!-\d)", text
+        rf"\b\d{{4}}\s*(?:{connector})\s*(?:(?:that\s+)?in\s+)?\d{{4}}\b(?!-\d)", text
     ))
     if endpoints_only:
         intent.first_year, intent.last_year = sorted(years)

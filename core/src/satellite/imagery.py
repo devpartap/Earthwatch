@@ -12,8 +12,8 @@ import requests
 from rasterio.windows import from_bounds
 from urllib3.exceptions import HTTPError, ReadTimeoutError
 
-from catalogue import SEARCH
-from preflight import config
+from satellite.catalogue import SEARCH
+from investigation.preflight import config
 
 INVESTIGATION_TIMEOUT_SECONDS = int(os.getenv(
     "INVESTIGATION_TIMEOUT_SECONDS", config.get("INVESTIGATION_TIMEOUT_SECONDS", "180")

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from indices import mndwi_20m, normalized_difference
+from analysis.indices import mndwi_20m, normalized_difference
 
 
 def test_normalized_difference_masks_invalid_pixels():
@@ -26,7 +26,7 @@ def test_reject_incompatible_grids():
 
 
 def test_land_signals_use_shared_complete_cells():
-    from indices import land_indices_20m
+    from analysis.indices import land_indices_20m
 
     nir = np.tile([.1, .3], (2, 5))
     red = np.full_like(nir, .3)
@@ -55,7 +55,7 @@ def test_seasonal_audit_counts_confusion_and_requires_both_classes():
 
 
 def test_water_moisture_common_cells():
-    from indices import water_moisture_20m
+    from analysis.indices import water_moisture_20m
 
     nir = np.full((2, 6), .4)
     valid = np.ones_like(nir, dtype=bool)

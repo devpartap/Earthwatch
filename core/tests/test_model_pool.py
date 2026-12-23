@@ -3,8 +3,8 @@ from datetime import date, timedelta
 import httpx
 from google.genai.errors import APIError
 
-import model_pool
-from model_pool import Model, Reservation, reserve
+from investigation import model_pool
+from investigation.model_pool import Model, Reservation, reserve
 
 
 def test_rolling_windows_and_day_reset():

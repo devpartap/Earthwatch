@@ -16,10 +16,10 @@ from rasterio.features import geometry_mask
 from rasterio.transform import from_origin
 from rasterio.warp import transform_geom
 
-from catalogue import FIRST_FULL_YEAR, SEARCH
-from imagery import MAX_BYTES, Reads, Unavailable, covering_scenes, find_scene, read_band
-from indices import land_indices_20m, normalized_difference, water_moisture_20m
-from preflight import Analysis, india_only_enabled, max_bbox_km, metres_per_degree, square_bounds
+from satellite.catalogue import FIRST_FULL_YEAR, SEARCH
+from satellite.imagery import MAX_BYTES, Reads, Unavailable, covering_scenes, find_scene, read_band
+from analysis.indices import land_indices_20m, normalized_difference, water_moisture_20m
+from investigation.preflight import Analysis, india_only_enabled, max_bbox_km, metres_per_degree, square_bounds
 
 
 class Selection(BaseModel):

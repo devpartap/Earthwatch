@@ -10,8 +10,8 @@ from fastapi.concurrency import run_in_threadpool
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ConfigDict
 
-import preflight
-from history import History
+from investigation import preflight
+from analysis.history import History
 
 
 class Finding(BaseModel):

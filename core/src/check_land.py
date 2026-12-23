@@ -6,7 +6,7 @@ from collections import defaultdict
 
 import numpy as np
 
-from indices import land_signals
+from analysis.indices import land_signals
 
 
 def evaluate(rows):

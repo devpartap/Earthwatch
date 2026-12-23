@@ -11,9 +11,9 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import api
-import imagery
-import measurements
-import preflight
+from satellite import imagery
+from analysis import measurements
+from investigation import preflight
 
 client = TestClient(api.app)
 url = "/api/v1/observations"
