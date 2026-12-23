@@ -3,7 +3,7 @@ import proj4 from 'proj4'
 import type { Observation } from '../composables/useObservation'
 
 // Inverse-map a Web Mercator canvas clipped to the API bbox into the sampled
-// UTM grid. Share the lookup across the three PNGs. No measurement uses it.
+// UTM grid. Share the lookup across all preview layers. No measurement uses it.
 export function previewGrid({ bbox, grid, preview_stride: stride }: Pick<Observation, 'bbox' | 'grid' | 'preview_stride'>) {
   const [west, south, east, north] = bbox
   const [a, b, left, d, e, top] = grid.transform

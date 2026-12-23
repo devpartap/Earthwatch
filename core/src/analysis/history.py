@@ -12,7 +12,7 @@ from rasterio.transform import from_origin
 
 from satellite.catalogue import FIRST_FULL_YEAR
 from satellite.imagery import INVESTIGATION_TIMEOUT_SECONDS, MAX_BYTES, Reads, Unavailable, covering_scenes, grid_window, group_passes, read_band, tile_bounds
-from analysis.measurements import GREEN_THRESHOLD, Selection, areas, classify, png, previews, study_grid
+from analysis.measurements import GREEN_THRESHOLD, Selection, areas, classify, jpeg, previews, study_grid
 
 
 class WaterSeries(Selection):
@@ -430,7 +430,7 @@ class History:
         image[valid] = (244, 235, 213)
         image[pooled(earlier)] = (0, 160, 235)
         image[pooled(changed)] = (35, 175, 87)
-        return png(image)
+        return jpeg(image)
 
     def change(self, common, before, after):
         def cells(bits):
@@ -471,7 +471,7 @@ class History:
             for channel, ends in enumerate(((244, 0), (235, 105), (213, 185))):
                 image[..., channel] = np.interp(values, [0, 1], ends)
             image[views == 0] = (60, 65, 75)
-            return png(image)
+            return jpeg(image)
 
         return dict(samples=len(self.masks), stride=step * (self.resolution // 10),
                     counts=b64encode(np.stack((hits, views), axis=-1)).decode(),

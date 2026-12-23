@@ -100,10 +100,10 @@ def water_index(green, nir, scl, inside):
     return normalized_difference(green, nir, valid)
 
 
-def png(colors):
+def jpeg(colors):
     output = BytesIO()
-    Image.fromarray(colors).save(output, format="PNG")
-    return "data:image/png;base64," + b64encode(output.getvalue()).decode()
+    Image.fromarray(colors).save(output, format="JPEG", quality=90, subsampling=0)
+    return "data:image/jpeg;base64," + b64encode(output.getvalue()).decode()
 
 
 GREEN_THRESHOLD = 0.3
@@ -144,7 +144,7 @@ def previews(indices, classes, inside, rgb):
     mask = np.full((*classes.shape, 3), (60, 65, 75), dtype=np.uint8)
     for code, color in enumerate(((244, 235, 213), (0, 160, 235), (35, 175, 87), (245, 153, 47))):
         mask[classes == code] = color
-    images = {"mask": png(mask)}
+    images = {"mask": jpeg(mask)}
     for key, index in indices.items():
         values = np.clip(np.nan_to_num(index), -1, 1)
         heat = np.empty_like(mask)
@@ -152,12 +152,12 @@ def previews(indices, classes, inside, rgb):
         for channel, ramp in enumerate(zip((145, 75, 20), (255, 250, 230), high)):
             heat[:, :, channel] = np.interp(values, [-1, 0, 1], ramp)
         heat[~np.isfinite(index)] = (60, 65, 75)
-        images[key] = png(heat)
+        images[key] = jpeg(heat)
     image = np.stack(rgb, axis=-1)
     missing = ~inside | ~np.isfinite(image).all(axis=-1)
     image = (np.clip(np.nan_to_num(image) / 0.3, 0, 1) * 255).astype("uint8")
     image[missing] = (60, 65, 75)
-    return dict(rgb=png(image), **images)
+    return dict(rgb=jpeg(image), **images)
 
 
 def recent_start(end: date) -> date:

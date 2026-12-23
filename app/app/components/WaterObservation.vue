@@ -130,12 +130,12 @@ onMounted(() => {
         </button>
         <input v-model.number="opacity" type="range" class="min-w-0 flex-1 h-10 accent-white" aria-label="Layer opacity" :disabled="!visible" min="0" max="100">
         <span class="w-10 text-center">{{ opacity }}%</span>
-        <a class="tool" :href="result.images[layer]" :download="result.scene_id + '-' + layer + '.png'" :aria-label="'Download ' + layers[layer] + ' PNG'" title="Download original PNG">
+        <a class="tool" :href="result.images[layer]" :download="result.scene_id + '-' + layer + '.jpg'" :aria-label="'Download ' + layers[layer] + ' JPEG'" title="Download original JPEG">
           <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
         </a>
       </div>
       <p v-if="status === 'loading'" role="status">Aligning imagery…</p>
-      <p v-if="status === 'failed'" role="alert">Overlay unavailable. Download the PNG to inspect it.</p>
+      <p v-if="status === 'failed'" role="alert">Overlay unavailable. Download the JPEG to inspect it.</p>
     </div>
     <form v-if="!result || editingDate" @submit.prevent="submitDate">
       <label v-if="!pending && (editingDate || day)" class="block text-sm">Observation date · UTC

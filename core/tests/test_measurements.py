@@ -142,9 +142,16 @@ def test_measurement_and_previews(monkeypatch, location):
     assert data["coverage"] == 1 - 100 / data["square_pixels"]
     assert data["scene_id"] == "synthetic" and data["selection"] == selection
     assert set(data["images"]) == {"rgb", "ndwi", "mask"}
-    mask = Image.open(BytesIO(b64decode(data["images"]["mask"].split(",")[1])))
-    assert mask.getpixel((21, 21)) == (60, 65, 75)
-    assert mask.getpixel((31, 31)) == (0, 160, 235)
+    for layer, url_data in data["images"].items():
+        prefix, encoded = url_data.split(",", 1)
+        assert prefix == "data:image/jpeg;base64"
+        with Image.open(BytesIO(b64decode(encoded))) as image:
+            assert image.format == "JPEG" and image.mode == "RGB"
+            image.load()
+            if layer == "mask":
+                # JPEG can shift colours near class boundaries.
+                np.testing.assert_allclose(np.asarray(image)[20:30, 20:30].mean(axis=(0, 1)), (60, 65, 75), atol=10)
+                np.testing.assert_allclose(np.asarray(image)[30:40, 30:40].mean(axis=(0, 1)), (0, 160, 235), atol=10)
     scl[:] = 9
     assert "No clear pixels" in client.post(url, json=selection).json()["message"]
 

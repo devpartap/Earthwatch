@@ -212,7 +212,7 @@ def test_green_history(monkeypatch, analysis):
         assert report["comparisons"]["4"]["water_to_green"] == 0
         change = report["transitions"]["1"]
         assert change["km2"] == full and change["share"] == 1
-        assert change["image"].startswith("data:image/png;base64,")
+        assert change["image"].startswith("data:image/jpeg;base64,")
     else:
         assert seen == {"red", "nir", "scl"}
         assert report["means"] == {"2021": 0, "2022": full}
@@ -330,7 +330,7 @@ def test_pair_preview(monkeypatch, analysis, pair):
     first, last = data["images"]
     assert first["rgb"] != last["rgb"]
     assert first["ndvi"] != last["ndvi"]
-    assert first["mask"].startswith("data:image/png;base64,")
+    assert all(url.startswith("data:image/jpeg;base64,") for pair in (first, last) for url in pair.values())
     assert ("ndwi" in first) == (analysis != "vegetation")
     assert response.headers["content-encoding"] == "gzip"
     assert int(response.headers["content-length"]) < len(response.content)

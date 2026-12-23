@@ -122,7 +122,7 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
           || !(data.water_to_green === null || Number.isFinite(data.water_to_green))))
         || !Number.isFinite(data.coverage) || !Number.isFinite(data.missing_km2)
         || (landIndices && !data.land)
-        || ![...(landIndices ? ['ndbi', 'bsi', 'ndmi', 'ndwi20', 'mndwi'] : []), 'mask', 'rgb', ...(analysis !== 'water' ? ['ndvi'] : []), ...(analysis !== 'vegetation' ? ['ndwi'] : [])].every(key => data.images?.[key as Layer]?.startsWith('data:image/png;base64,'))) {
+        || ![...(landIndices ? ['ndbi', 'bsi', 'ndmi', 'ndwi20', 'mndwi'] : []), 'mask', 'rgb', ...(analysis !== 'water' ? ['ndvi'] : []), ...(analysis !== 'vegetation' ? ['ndwi'] : [])].every(key => data.images?.[key as Layer]?.startsWith('data:image/jpeg;base64,'))) {
         error.value = 'The response could not be matched to this observation. Please retry.'
         return
       }

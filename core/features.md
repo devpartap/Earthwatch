@@ -17,7 +17,7 @@ Checked items have a working path. Scientific validation and broader coverage ha
 - [x] Find a covering Sentinel-2 L2A tile or suggest nearby dates when available.
 - [x] Read SCL first, align 20 m classes to the 10 m grid and exclude unusable pixels.
 - [x] Calculate NDWI and candidate water area, usable coverage and missing area in Python.
-- [x] Reproject true colour, NDWI and mask previews onto MapLibre with opacity, visibility, legends and original PNG downloads.
+- [x] Reproject true colour, NDWI and mask previews onto MapLibre with opacity, visibility, legends and original JPEG downloads.
 - [x] Inspect one observation in a collapsible panel with scene provenance, coverage and exclusions.
 - [x] Retry a suggested acquisition, edit during processing and reset without restoring stale layers.
 - [x] Return scene ID, source, date, attribution, grid, method, threshold and pixel counts.
