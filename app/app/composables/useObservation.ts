@@ -4,7 +4,7 @@ import type { Analysis } from './usePreflight'
 
 export type Layer = 'ndmi' | 'ndwi20' | 'mndwi' | 'ndbi' | 'bsi' | 'ndvi' | 'rgb' | 'ndwi' | 'mask'
 export interface Observation {
-  selection: Omit<Square, 'bounds'> & { day: string }
+  selection: Omit<Square, 'bounds'> & { day: string, analysis?: Analysis, land_indices?: boolean }
   bbox: [number, number, number, number]
   grid: {
     epsg: number
@@ -40,11 +40,18 @@ export interface Observation {
   images: Record<'rgb' | 'mask', string> & Partial<Record<Layer, string>>
 }
 
+type ObservationFrame =
+  | { type: 'downloading' | 'measuring', downloaded_bytes: number }
+  | { type: 'complete', data: Observation }
+  | { type: 'error', data: { message: string } }
+
 export function useObservation(square: Square, analysis: Analysis, landIndices: boolean) {
   const { apiBase } = useRuntimeConfig().public
   const day = ref('')
   const result = shallowRef<Observation>()
-  const pending = ref(false)
+  const phase = ref('')
+  const pending = computed(() => !!phase.value)
+  const downloaded = ref<number>()
   const error = ref('')
   const nearby = ref<string[]>([])
   let active: AbortController | undefined
@@ -52,7 +59,8 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
   function clear() {
     active?.abort()
     active = undefined
-    pending.value = false
+    phase.value = ''
+    downloaded.value = undefined
     result.value = undefined
     error.value = ''
     nearby.value = []
@@ -67,24 +75,44 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
     clear()
     const controller = new AbortController()
     active = controller
-    pending.value = true
+    phase.value = 'Searching the satellite archive…'
     const { latitude, longitude, side_meters } = square
     const request = { analysis, ...(landIndices && { land_indices: true }), latitude, longitude, side_meters, ...(day.value ? { day: day.value } : {}) }
     try {
       const response = await fetch(`${apiBase.replace(/\/$/, '')}/api/v1/observations`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
         body: JSON.stringify(request), signal: controller.signal,
       })
-      const data = await response.json()
+      let data: Observation | undefined
+      let message = ''
+      if (response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
+        for await (const frame of readEvents(response.body, (text): ObservationFrame => JSON.parse(text))) {
+          if (controller.signal.aborted) return
+          if (frame.type === 'complete') {
+            data = frame.data
+            break
+          }
+          if (frame.type === 'error') {
+            message = frame.data.message
+            break
+          }
+          phase.value = frame.type === 'downloading' ? 'Downloading satellite imagery…' : 'Measuring cover…'
+          downloaded.value = frame.downloaded_bytes
+        }
+        if (!data && !message) throw Error('Incomplete observation')
+      } else {
+        const body = await response.json()
+        if (response.ok) data = body
+        else message = typeof body?.message === 'string' ? body.message : 'Check the date and square and try again.'
+      }
       if (controller.signal.aborted) return
-      if (!response.ok) {
-        const message = typeof data?.message === 'string' ? data.message : 'Check the date and square and try again.'
+      if (!data) {
         const [reason = message, suggestions] = message.split(' Nearby acquisitions are ')
         nearby.value = suggestions?.match(/\d{4}-\d{2}-\d{2}/g) ?? []
         error.value = nearby.value.length ? reason : message
         return
       }
-      if (Object.entries(request).some(([key, value]) => data?.selection?.[key] !== value)
+      if (Object.entries(request).some(([key, value]) => data?.selection?.[key as keyof Observation['selection']] !== value)
         || !/^\d{4}-\d{2}-\d{2}$/.test(data.selection.day)
         || (!request.day && !(data.search?.start <= data.selection.day && data.selection.day <= data.search?.end))
         || !data.acquired?.startsWith(data.selection.day)
@@ -94,7 +122,7 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
           || !(data.water_to_green === null || Number.isFinite(data.water_to_green))))
         || !Number.isFinite(data.coverage) || !Number.isFinite(data.missing_km2)
         || (landIndices && !data.land)
-        || ![...(landIndices ? ['ndbi', 'bsi', 'ndmi', 'ndwi20', 'mndwi'] : []), 'mask', 'rgb', ...(analysis !== 'water' ? ['ndvi'] : []), ...(analysis !== 'vegetation' ? ['ndwi'] : [])].every(key => data.images?.[key]?.startsWith('data:image/png;base64,'))) {
+        || ![...(landIndices ? ['ndbi', 'bsi', 'ndmi', 'ndwi20', 'mndwi'] : []), 'mask', 'rgb', ...(analysis !== 'water' ? ['ndvi'] : []), ...(analysis !== 'vegetation' ? ['ndwi'] : [])].every(key => data.images?.[key as Layer]?.startsWith('data:image/png;base64,'))) {
         error.value = 'The response could not be matched to this observation. Please retry.'
         return
       }
@@ -104,9 +132,9 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
     } finally {
       if (active === controller) {
         active = undefined
-        pending.value = false
+        phase.value = ''
       }
     }
   }
-  return { day, result, pending, error, nearby, measure }
+  return { day, result, pending, phase, downloaded, error, nearby, measure }
 }

@@ -31,8 +31,9 @@ class Unavailable(Exception):
 
 
 class Reads(requests.Session):
-    def __init__(self):
+    def __init__(self, progress=None):
         super().__init__()
+        self.progress = progress
         self.deadline = monotonic() + INVESTIGATION_TIMEOUT_SECONDS
         self.downloaded = 0
 
@@ -44,6 +45,8 @@ class Reads(requests.Session):
         return min(remaining, 20)
 
     def fetch_range(self, url, start, length):
+        if self.progress:
+            self.progress("downloading", self.downloaded)
         for attempt in range(2):
             try:
                 return self._range(url, start, length)

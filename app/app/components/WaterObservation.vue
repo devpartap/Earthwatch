@@ -8,7 +8,7 @@ const { landIndices = false, analysis, map, square, dimensions, name, credits } 
   landIndices?: boolean, analysis: Analysis, map: LibreMap, square: Square, dimensions: string, name: string, credits: string
 }>()
 const emit = defineEmits<{ edit: [], reset: [] }>()
-const { day, result, pending, error, nearby, measure } = useObservation(square, analysis, landIndices)
+const { day, result, pending, phase, downloaded, error, nearby, measure } = useObservation(square, analysis, landIndices)
 const { layer, opacity, visible, status } = useObservationLayers(map, result)
 const { hectares, area } = useArea()
 const layers: Partial<Record<Layer, string>> = {
@@ -72,9 +72,9 @@ onMounted(() => {
 </script>
 
 <template>
-  <WaterPanel v-model:hectares="hectares" :bytes="result?.downloaded_bytes" ref="report" :processing="pending" :map="map" :square="square" :name="name">
+  <WaterPanel v-model:hectares="hectares" :bytes="result?.downloaded_bytes ?? (pending ? downloaded : undefined)" ref="report" :processing="pending" :map="map" :square="square" :name="name">
     <template #subtitle>
-      {{ result ? formatDay(result.acquired) + ' · ' + (visible && opacity ? layers[layer] : 'Overlay hidden') : pending ? 'Measuring cover…' : error ? 'Observation unavailable' : 'Single observation' }}
+      <span aria-live="polite">{{ result ? formatDay(result.acquired) + ' · ' + (visible && opacity ? layers[layer] : 'Overlay hidden') : pending ? phase : error ? 'Observation unavailable' : 'Single observation' }}</span>
     </template>
     <details v-if="archive.length" class="mb-3">
       <summary class="cursor-pointer text-neutral">Earlier messages</summary>
@@ -86,11 +86,9 @@ onMounted(() => {
         <div class="grid gap-2" :class="{ 'grid-cols-2': analysis === 'combined' }">
           <div v-if="result.water_km2 != null" class="text-sky-200">Candidate water
             <p class="text-xl font-medium text-white">{{ area(result.water_km2!) }}</p>
-            <span v-if="result.water_share != null">{{ percent.format(result.water_share) }} of usable area</span>
           </div>
           <div v-if="result.green_km2 != null" class="text-emerald-200">Candidate green cover
             <p class="text-xl font-medium text-white">{{ area(result.green_km2!) }}</p>
-            <span v-if="result.green_share != null">{{ percent.format(result.green_share) }} of usable area</span>
           </div>
         </div>
         <p v-if="analysis === 'combined'" class="mt-2">Water / green · {{ result.water_to_green?.toPrecision(3) ?? 'No green cover' }} · {{ area(result.unclear_km2!) }} unclear</p>
@@ -151,7 +149,7 @@ onMounted(() => {
         </div>
       </div>
       <div v-if="pending" role="status" class="acquisition reveal">
-        <p class="font-medium text-sm">{{ day ? 'Retrieving satellite imagery…' : 'Searching the satellite archive…' }}</p>
+        <p class="font-medium text-sm">{{ day ? 'Observation date' : 'Search window' }}</p>
         <p class="text-neutral mt-1">{{ day ? day + ' UTC' : 'Last 3 months' }}</p>
         <dl class="spectral-bands">
           <dt>Visible</dt><dd>B02 Blue · B03 Green · B04 Red</dd>

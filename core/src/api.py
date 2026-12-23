@@ -11,7 +11,7 @@ from time import monotonic
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Header
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -128,12 +128,12 @@ async def investigate(inquiry: Inquiry) -> Response:
 observation_slots = BoundedSemaphore(2)
 
 
-def observation_response(selection: ObservationSelection) -> JSONResponse:
+def observation_response(selection: ObservationSelection, progress=None) -> JSONResponse:
     headers = {"Cache-Control": "no-store"}
     if not observation_slots.acquire(blocking=False):
         return JSONResponse({"message": "Two observations are running. Try again shortly."}, 429)
     try:
-        result = measure_water(selection)
+        result = measure_water(selection, progress)
         logger.info(
             "event=observation downloaded_bytes=%s", result.get("downloaded_bytes")
         )
@@ -150,10 +150,36 @@ def observation_response(selection: ObservationSelection) -> JSONResponse:
         observation_slots.release()
 
 
-@app.post("/api/v1/observations")
-async def observe(selection: ObservationSelection) -> JSONResponse:
-    """Measure candidate water or green cover on a recent or specified UTC date within a confirmed square."""
-    return await run_in_threadpool(observation_response, selection)
+@app.post("/api/v1/observations", responses={200: {"content": {"text/event-stream": {}}}})
+async def observe(selection: ObservationSelection, accept: str = Header("")) -> Response:
+    """Measure one observation. Request text/event-stream for live progress."""
+    if "text/event-stream" not in accept:
+        return await run_in_threadpool(observation_response, selection)
+
+    async def stream():
+        loop = asyncio.get_running_loop()
+        updates = asyncio.Queue()
+        disconnected = False
+
+        def progress(stage, downloaded):
+            if disconnected:
+                raise Unavailable("Observation cancelled.")
+            loop.call_soon_threadsafe(updates.put_nowait, (stage, downloaded))
+
+        worker = asyncio.create_task(run_in_threadpool(observation_response, selection, progress))
+        worker.add_done_callback(lambda _: updates.put_nowait(None))
+        try:
+            while update := await updates.get():
+                stage, downloaded = update
+                yield "data: " + json.dumps(dict(type=stage, downloaded_bytes=downloaded)) + "\n\n"
+            response = await worker
+            kind = b"complete" if response.status_code == 200 else b"error"
+            yield b'data: {"type":"' + kind + b'","data":' + response.body + b'}\n\n'
+        finally:
+            disconnected = True
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 class FollowUpInquiry(BaseModel):

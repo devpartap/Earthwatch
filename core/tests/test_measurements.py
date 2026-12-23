@@ -1,5 +1,6 @@
 """Synthetic scenes only. No credentials, catalogue or network required."""
 
+import json
 from datetime import date, timedelta
 from io import BytesIO
 from unittest.mock import Mock
@@ -373,3 +374,32 @@ def test_four_tile_observation(monkeypatch, recent):
     scenes[-1]["properties"]["sat:relative_orbit"] = 13
     assert "single pass" in client.post(url, json=query).json()["message"]
     assert not calls
+
+
+def test_observation_progress_is_driven_by_imagery_reads(monkeypatch):
+    scene = dict(id="synthetic", properties={"datetime": "2024-05-14T03:00:00Z"})
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-1])])
+    shape = measurements.study_grid(measurements.Selection(**square))[-1]
+
+    def fetch(reads, url, start, length):
+        reads.downloaded += length
+        return bytes(length), length
+
+    def band(reads, scene, key, *args):
+        reads.fetch_range(key, 0, 100)
+        return np.full(shape, 6 if key == "scl" else .2)
+
+    monkeypatch.setattr(imagery.Reads, "_range", fetch)
+    monkeypatch.setattr(measurements, "read_band", band)
+
+    def frames(selection):
+        response = client.post(url, json=selection, headers={"Accept": "text/event-stream"})
+        assert response.headers["content-type"].startswith("text/event-stream")
+        return [json.loads(frame.removeprefix("data: ")) for frame in response.text.strip().split("\n\n")]
+
+    events = frames(square)
+    assert [event["type"] for event in events] == ["downloading"] * 5 + ["measuring", "complete"]
+    assert [event["downloaded_bytes"] for event in events[:-1]] == list(range(0, 501, 100))
+    assert events[-1]["data"] == client.post(url, json=square).json()
+    failure, = frames(dict(square, side_meters=100001))
+    assert failure["type"] == "error" and "Resize" in failure["data"]["message"]

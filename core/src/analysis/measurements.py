@@ -235,12 +235,12 @@ def recent_scene(reads, bbox, epsg, extent, inside, land_indices=False):
     return *best, dict(start=str(start), end=str(end), candidates=len(passes), checked=checked)
 
 
-def measure_water(selection: ObservationSelection) -> dict:
+def measure_water(selection: ObservationSelection, progress=None) -> dict:
     bbox, epsg, polygon, extent, shape = study_grid(selection)
     land = selection.land_indices
     grid = from_origin(extent[0], extent[3], 10, 10)
     inside = geometry_mask([polygon], shape, grid, invert=True)
-    with Reads() as reads:
+    with Reads(progress) as reads:
         search = None
         if selection.day:
             parts = find_scene(reads, bbox, selection.day, epsg, extent)
@@ -281,6 +281,8 @@ def measure_water(selection: ObservationSelection) -> dict:
             swir = band("swir16")
             paired = different = vegetated = 0
             usable_cells = positive = overlap = 0
+        if progress:
+            progress("measuring", reads.downloaded)
         counts = np.zeros(256, dtype=np.int64)
         # Align processing blocks to preview rows. Counts always use every cell.
         block = (512 // (2 * stride)) * (2 * stride)
