@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import os
 import traceback
 from datetime import UTC, datetime
 from threading import BoundedSemaphore
@@ -23,6 +24,17 @@ from satellite.imagery import Unavailable
 from analysis.measurements import ObservationSelection, measure_water
 from investigation.preflight import FollowUp, ObservationScope, Rejection, run_preflight, suggest_region
 
+
+def configure_logging() -> logging.Logger:
+    level = (os.getenv("LOG_LEVEL", preflight.config.get("LOG_LEVEL")) or "INFO").strip().upper()
+    if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+        raise ValueError("LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+    logger = logging.getLogger("uvicorn.error.earthwatch")
+    logger.setLevel(level)
+    return logger
+
+
+logger = configure_logging()
 app = FastAPI(title="EarthWatch")
 app.add_middleware(
     CORSMiddleware,
@@ -58,16 +70,20 @@ async def health() -> dict[str, str]:
 }, response_class=Response)
 async def investigate(inquiry: Inquiry) -> Response:
     """Resolve the target before committing HTTP headers."""
-    log = RequestLog(logging.getLogger("uvicorn.error.earthwatch"), {"request_id": uuid4().hex[:12]})
+    log = RequestLog(logger, {"request_id": uuid4().hex[:12]})
     started = monotonic()
     log.info("event=start")
     try:
         result = await run_preflight(inquiry.question, log)
         if isinstance(result, Rejection):
+            log.debug("event=preview_rejected status=%d", result.status)
             log.info("event=unsupported elapsed_ms=%d", (monotonic() - started) * 1000)
             return JSONResponse(result.model_dump(), status_code=result.status)
 
         scope, target = result
+        log.debug("event=scope_checked scope=%s", scope.model_dump_json())
+        log.debug("event=location_resolved latitude=%s longitude=%s cached=%s",
+                  target.latitude, target.longitude, target.cached)
         message = ("Sentinel-2 scenes found for each quarter at the map point. "
                    "Boundary, full-area coverage and cloud-free pixels remain unverified.")
         if isinstance(scope, ObservationScope):
@@ -85,6 +101,8 @@ async def investigate(inquiry: Inquiry) -> Response:
             yield f"data: {target.model_dump_json()}\n\n"
             if inquiry.include_region:
                 region = await suggest_region(target)
+                log.debug("event=region_suggested side_meters=%s source=%s",
+                          region["side_meters"], region["source"])
                 yield f"data: {json.dumps(region)}\n\n"
             log.info("event=preview_complete elapsed_ms=%d", (monotonic() - started) * 1000)
             yield f"data: {end}\n\n"
@@ -114,14 +132,17 @@ def observation_response(selection: ObservationSelection) -> JSONResponse:
         return JSONResponse({"message": "Two observations are running. Try again shortly."}, 429)
     try:
         result = measure_water(selection)
-        logging.getLogger("uvicorn.error.earthwatch").info(
+        logger.info(
             "event=observation downloaded_bytes=%s", result.get("downloaded_bytes")
         )
+        logger.debug("event=observation_result acquired=%s coverage=%s water_km2=%s green_km2=%s",
+                     result.get("acquired"), result.get("coverage"),
+                     result.get("water_km2"), result.get("green_km2"))
         return JSONResponse(result, headers=headers)
     except Unavailable as exc:
         return JSONResponse({"message": str(exc)}, 422, headers=headers)
     except Exception as exc:
-        logging.getLogger("uvicorn.error.earthwatch").error("observation_failed error=%s", type(exc).__name__)
+        logger.error("observation_failed error=%s", type(exc).__name__)
         return JSONResponse({"message": "Could not read Sentinel-2 imagery. Please retry."}, 503, headers=headers)
     finally:
         observation_slots.release()
@@ -154,7 +175,7 @@ Only switch layers (rgb, ndwi, ndvi, ndbi, bsi, ndmi, mndwi, ndwi20, mask) on re
 choose recent for latest or date with a single explicit day normalized to YYYY-MM-DD.
 Otherwise leave day empty. Use new_place for a different named place. Use unsupported
 for urban growth, comparisons, ambiguous periods and unrelated tasks."""
-    log = RequestLog(logging.getLogger("uvicorn.error.earthwatch"), {"request_id": uuid4().hex[:12]})
+    log = RequestLog(logger, {"request_id": uuid4().hex[:12]})
     result = await preflight.interpret(inquiry.model_dump_json(), prompt, log, FollowUp)
     if isinstance(result, Rejection):
         return JSONResponse(result.model_dump(), result.status)
@@ -216,7 +237,7 @@ async def water_series(selection: HistoryRequest):
             async for update in workflow.astream({"job": job}, stream_mode="updates"):
                 if "sample" in update:
                     row = update["sample"]["quarter"]
-                    logging.getLogger("uvicorn.error.earthwatch").info(
+                    logger.info(
                         "event=quarter year=%d quarter=%d usable=%d excluded=%s downloaded_bytes=%d",
                         row["year"], row["quarter"], row["pixels"],
                         row.get("excluded"), job.reads.downloaded,
@@ -230,11 +251,11 @@ async def water_series(selection: HistoryRequest):
             if job is not None and job.reads.deadline - monotonic() < 1:
                 terminal = frame("error", message="Time limit reached. Try a smaller square or fewer years.", retryable=False)
             else:
-                logging.getLogger("earthwatch").warning("history_failed error=%s", type(exc).__name__)
+                logger.warning("history_failed error=%s", type(exc).__name__)
                 terminal = frame("error", message="Could not complete the history. Retry or reduce the area.")
         finally:
             if job is not None:
-                logging.getLogger("uvicorn.error.earthwatch").info(
+                logger.info(
                     "event=history quarters_processed=%d downloaded_bytes=%d",
                     len(job.rows), job.reads.downloaded,
                 )
@@ -280,7 +301,7 @@ async def pair_preview(request: PairPreview):
         job.expires = monotonic() + 900
         job.reads.close()
         observation_slots.release()
-        logging.getLogger("uvicorn.error.earthwatch").info(
+        logger.info(
             "event=pair_preview quarter=%d downloaded_bytes=%d", request.quarter, job.reads.downloaded,
         )
     return JSONResponse(dict(data, downloaded_bytes=job.reads.downloaded), status,

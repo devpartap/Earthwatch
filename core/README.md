@@ -28,6 +28,7 @@ GOOGLE_API_KEY=your_key_here
 INDIA_ONLY=true
 MAX_BBOX_KM=100
 INVESTIGATION_TIMEOUT_SECONDS=180
+LOG_LEVEL=INFO
 ```
 
 From `core/`, run `uv sync --locked`, then `uv run uvicorn api:app --app-dir src --reload`. Check [health](http://127.0.0.1:8000/healthz) and [OpenAPI](http://127.0.0.1:8000/docs). Run offline tests with `uv run --locked --offline pytest -q` after syncing.
@@ -97,7 +98,9 @@ Run a single preview process. It identifies EarthWatch, serializes requests, wai
 
 ### Server logs
 
-Run the **EarthWatch API** PyCharm configuration or the Uvicorn command above. Follow a single stream by its random `request_id` in the console. Application logs include elapsed milliseconds, model quota, lookup source, cache hits and the terminal event. Warnings indicate map search failures or exhausted local quota. Model failures log at ERROR with the HTTP code, Google status and up to 500 characters of the redacted provider message when available. Raw exceptions and response bodies stay out of application logs. Browser responses omit provider details. Use Uvicorn's `--log-level warning` to reduce output.
+Run the **EarthWatch API** PyCharm configuration or the Uvicorn command above. Follow a single stream by its random `request_id` in the console. Application logs include elapsed milliseconds, model quota, lookup source, cache hits and the terminal event. Warnings indicate map search failures or exhausted local quota. Model failures log at ERROR with the HTTP code, Google status and up to 500 characters of the redacted provider message when available. Raw exceptions and response bodies stay out of application logs. Browser responses omit provider details.
+
+Set `LOG_LEVEL=DEBUG` in `core/.env` and restart FastAPI to include validated agent output (preflight, follow-ups and report verification), model token counts, resolved scope, coordinates, suggested square and quarterly report summaries. Debug logs can contain place names and other model-extracted details. The configured Google key and common credential patterns are redacted. Supported application log levels are `DEBUG`, `INFO` (default), `WARNING`, `ERROR` and `CRITICAL`. For a one-off debug session, run `LOG_LEVEL=DEBUG uv run uvicorn api:app --app-dir src --reload`. Uvicorn's own server and access logs use its separate configuration.
 
 ## One water observation
 

@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict
 from investigation import preflight
 from analysis.history import History
 
+logger = logging.getLogger("uvicorn.error.earthwatch.history")
+
 
 class Finding(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
@@ -29,7 +31,11 @@ class State(TypedDict, total=False):
 
 
 async def sample(state: State):
-    return {"quarter": await run_in_threadpool(state["job"].sample)}
+    quarter = await run_in_threadpool(state["job"].sample)
+    logger.debug("event=sample_result year=%d quarter=%d day=%s pixels=%d rejected=%d",
+                 quarter["year"], quarter["quarter"], quarter.get("day"),
+                 quarter["pixels"], len(quarter.get("rejected", [])))
+    return {"quarter": quarter}
 
 
 async def report(state: State):
@@ -53,7 +59,7 @@ async def report(state: State):
                     finding = await preflight.interpret(
                         json.dumps({"means": result["means"], "quarters": evidence}),
                         "Return the minimum annual mean without rounding. Cite its four quarter keys in order.",
-                        logging.getLogger("earthwatch.history"),
+                        logger,
                         Finding,
                     )
                     # Only render the typed fields after an exact match, never generated prose.
@@ -64,7 +70,9 @@ async def report(state: State):
                         citations=citations,
                     )
             except TimeoutError:
-                logging.getLogger("earthwatch.history").info("report_timeout")
+                logger.info("report_timeout")
+    logger.debug("event=report_result means=%s minima=%s verified=%s",
+                 result["means"], result["minima"], result["verified"])
     job.result = result
     return {"result": result}
 

@@ -271,6 +271,9 @@ async def interpret(question: str, prompt: str, log: logging.LoggerAdapter,
                 intent = schema.model_validate(result["parsed"])
         except Exception as exc:
             retryable = model.failover(exc)
+            if isinstance(exc, ValidationError) and log.isEnabledFor(logging.DEBUG):
+                log.debug("event=gemini_validation_failed schema=%s errors=%s", schema.__name__,
+                          [error["type"] for error in exc.errors(include_input=False)])
             detail = gemini_failure(exc, question) if schema is Intent else "follow-up failed"
             log.error("event=gemini_failed error=%s model=%s attempt=%d retryable=%s elapsed_ms=%d %s",
                       type(exc).__name__, model.name, attempt, retryable,
@@ -282,6 +285,16 @@ async def interpret(question: str, prompt: str, log: logging.LoggerAdapter,
         objective = intent.objective if isinstance(intent, Intent) else intent.action
         log.info("event=gemini_result model=%s objective=%s elapsed_ms=%d",
                  model.name, objective, (monotonic() - started) * 1000)
+        if log.isEnabledFor(logging.DEBUG):
+            output = intent.model_dump_json()
+            for key in (API_KEY, os.getenv("GOOGLE_API_KEY"), config.get("GOOGLE_API_KEY")):
+                if key:
+                    output = output.replace(key, "[redacted]")
+            output = re.sub(r'(?i)https?://[^\s"]+|AIza[\w-]+|Bearer\s+[^\s"]+', "[redacted]", output)
+            output = re.sub(r'(?i)\b(?:[\w-]*key|token|secret)\s*[:=]\s*[^\s"]+', "[redacted]", output)
+            log.debug("event=agent_output model=%s schema=%s input_tokens=%s output_tokens=%s output=%s",
+                      model.name, schema.__name__, usage.get("input_tokens"),
+                      usage.get("output_tokens"), output)
         return intent
     return reject("EarthWatch couldn't check your question. Please try again later.", 503)
 

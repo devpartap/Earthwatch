@@ -302,6 +302,33 @@ def test_request_logs_isolate_streams_and_hide_inputs(model, caplog):
     assert "reason=local_quota" in caplog.text
     assert "private-question" not in caplog.text
     assert "Dal Lake" not in caplog.text
+    assert "event=agent_output" not in caplog.text
+
+
+def test_debug_agent_output(model, monkeypatch, caplog):
+    caplog.set_level("DEBUG", logger="uvicorn.error.earthwatch")
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-private-key")
+    model.ainvoke.return_value["parsed"]["region"] = "test-private-key"
+    model.ainvoke.return_value["raw"].usage_metadata = {"input_tokens": 120, "output_tokens": 32}
+    events("When was Dal Lake driest? private-question")
+    record, = [r for r in caplog.records if "event=agent_output" in r.getMessage()]
+    assert '"location":"Dal Lake"' in record.getMessage()
+    assert '"region":"[redacted]"' in record.getMessage()
+    assert "input_tokens=120 output_tokens=32" in record.getMessage()
+    assert "private-question" not in caplog.text
+    assert "test-private-key" not in caplog.text
+
+
+def test_log_level_configuration(monkeypatch, caplog):
+    caplog.set_level("INFO", logger="uvicorn.error.earthwatch")
+    monkeypatch.setattr(preflight, "config", {"LOG_LEVEL": "debug"})
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
+    assert api.configure_logging().level == 10
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")
+    assert api.configure_logging().level == 30
+    monkeypatch.setenv("LOG_LEVEL", "invalid")
+    with pytest.raises(ValueError, match="LOG_LEVEL must be"):
+        api.configure_logging()
 
 
 def test_provider_log_omits_exception_details(model, caplog):
