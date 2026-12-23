@@ -15,7 +15,7 @@ const { latitude, longitude, side_meters, bounds } = region
 const initial = { latitude, longitude, side_meters, bounds: { ...bounds } }
 const selection = shallowRef<Square>(initial)
 const maxSideKm = region.max_side_km
-const oversized = computed(() => selection.value.side_meters > maxSideKm * 1000)
+const oversized = computed(() => maxSideKm != null && selection.value.side_meters > maxSideKm * 1000)
 const dimensions = computed(() => {
   const side = selection.value.side_meters
   const length = side < 1000 ? side : side / 1000

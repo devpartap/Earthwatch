@@ -8,14 +8,14 @@ const { landIndices = false, analysis, map, square, dimensions, name, credits } 
   landIndices?: boolean, analysis: Analysis, map: LibreMap, square: Square, dimensions: string, name: string, credits: string
 }>()
 const emit = defineEmits<{ edit: [], reset: [] }>()
-const { day, result, pending, phase, downloaded, error, nearby, measure } = useObservation(square, analysis, landIndices)
+const { day, result, pending, phase, resolution, downloaded, error, nearby, measure } = useObservation(square, analysis, landIndices)
 const { layer, opacity, visible, status } = useObservationLayers(map, result)
 const { hectares, area } = useArea()
 const layers: Partial<Record<Layer, string>> = {
   rgb: 'True Colour',
   ...(analysis !== 'vegetation' && { ndwi: 'NDWI' }),
   ...(analysis !== 'water' && { ndvi: 'NDVI' }),
-  ...(landIndices && { mndwi: 'MNDWI', ndwi20: 'NDWI 20 m', ndmi: 'NDMI', ndbi: 'NDBI', bsi: 'BSI' }),
+  ...(landIndices && { mndwi: 'MNDWI', ndwi20: 'Paired NDWI', ndmi: 'NDMI', ndbi: 'NDBI', bsi: 'BSI' }),
   mask: analysis === 'water' ? 'Water Mask' : 'Cover Mask',
 }
 const today = new Date().toISOString().slice(0, 10)
@@ -72,7 +72,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <WaterPanel v-model:hectares="hectares" :bytes="result?.downloaded_bytes ?? (pending ? downloaded : undefined)" ref="report" :processing="pending" :map="map" :square="square" :name="name">
+  <WaterPanel :resolution="resolution" v-model:hectares="hectares" :bytes="result?.downloaded_bytes ?? (pending ? downloaded : undefined)" ref="report" :processing="pending" :map="map" :square="square" :name="name">
     <template #subtitle>
       <span aria-live="polite">{{ result ? formatDay(result.acquired) + ' · ' + (visible && opacity ? layers[layer] : 'Overlay hidden') : pending ? phase : error ? 'Observation unavailable' : 'Single observation' }}</span>
     </template>
@@ -110,18 +110,18 @@ onMounted(() => {
         <template v-else>−1 <i class="ramp"/> 0 <i class="ramp" :class="['ndwi', 'ndwi20', 'mndwi'].includes(layer) ? 'blue' : 'green'"/> +1 <i/>Excluded</template>
       </div>
       <p v-if="result.land && layer === 'ndmi'" class="text-amber-100 mb-2">
-        Experimental NDMI · {{ result.land.vegetated }} usable 20 m cells with NDVI &gt; {{ result.land.threshold }}.
+        Experimental NDMI · {{ result.land.vegetated }} usable {{ result.land.resolution_m }} m cells with NDVI &gt; {{ result.land.threshold }}.
         Grey includes non-green cells. This moisture signal cannot diagnose plant stress.
       </p>
       <p v-if="result.land && (layer === 'ndwi20' || layer === 'mndwi')" class="text-amber-100 mb-2">
-        Experimental · {{ result.land.paired }} shared 20 m cells.
+        Experimental · {{ result.land.paired }} shared {{ result.land.resolution_m }} m cells.
         <template v-if="result.land.paired">NDWI and MNDWI disagree on {{ result.land.different }} at a zero cutoff. Check true colour near buildings.</template>
       </p>
       <div v-if="result.land && (layer === 'ndbi' || layer === 'bsi')" class="text-xs space-y-1 mb-2">
-        <p class="text-amber-200">Experimental · 20 m · {{ layer === 'ndbi' ? 'High NDBI can indicate buildings or bare soil.' : 'High BSI suggests exposed soil. Compare with NDBI and true colour.' }}</p>
+        <p class="text-amber-200">Experimental · {{ result.land.resolution_m }} m · {{ layer === 'ndbi' ? 'High NDBI can indicate buildings or bare soil.' : 'High BSI suggests exposed soil. Compare with NDBI and true colour.' }}</p>
         <p v-if="result.land.usable_cells">{{ result.land.usable_cells }} usable cells in the square.
           Of {{ result.land.positive_ndbi }} with positive NDBI, {{ result.land.both_positive }} also have positive BSI.</p>
-        <p v-else>No complete usable 20 m cells in this square.</p>
+        <p v-else>No complete usable {{ result.land.resolution_m }} m cells in this square.</p>
         <p>Seasonal validation is pending. These signals cannot establish urban growth.</p>
       </div>
       <div class="flex items-center gap-2">
@@ -180,11 +180,11 @@ onMounted(() => {
             <a class="underline text-sky-200" :href="tile.source" target="_blank" rel="noopener noreferrer">{{ tile.scene_id }} ↗</a>
           </p>
           <p>{{ result.method }}</p>
-          <p v-if="result.land">Experimental layers average four clear 10 m cells per 20 m B11 cell. MNDWI uses B03 and B11 on the same cells as NDWI 20 m. NDMI uses B08 and B11 where 20 m NDVI exceeds {{ result.land.threshold }}. NDBI reverses that band order. BSI also uses B04 and B02.</p>
+          <p v-if="result.land">Experimental layers use a {{ result.land.resolution_m }} m B11 grid.<template v-if="resolution === 10"> Four clear 10 m cells are averaged per B11 cell.</template> MNDWI uses B03 and B11 on the same cells as paired NDWI. NDMI uses B08 and B11 where NDVI exceeds {{ result.land.threshold }}. NDBI reverses that band order. BSI also uses B04 and B02.</p>
           <p v-if="analysis !== 'vegetation'">NDWI = (B03 − B08) / (B03 + B08). The provisional rule counts NDWI &gt; {{ result.threshold }}.</p>
           <p v-if="analysis !== 'water'">NDVI = (B08 − B04) / (B08 + B04). The provisional cutoff is {{ result.green_threshold }}.</p>
           <p v-if="analysis === 'combined'">Pixels above both thresholds are unclear and excluded from both areas.</p>
-          <p>20 m scene classes {{ result.scl_classes.join(', ') }} aligned to the 10 m grid. Each requested index needs valid reflectances and a positive denominator. RGB can show clouds and shadows.</p>
+          <p>20 m scene classes {{ result.scl_classes.join(', ') }} aligned to the {{ resolution }} m grid. Each requested index needs valid reflectances and a positive denominator. RGB can show clouds and shadows.</p>
           <p>{{ result.usable_pixels.toLocaleString() }} usable ({{ area(result.usable_km2!) }}) · {{ result.square_pixels.toLocaleString() }} in the square.</p>
           <p>EPSG:{{ result.grid.epsg }} · {{ result.grid.shape.join(' × ') }} pixels</p>
           <p>{{ result.attribution }}</p>

@@ -35,12 +35,13 @@ export interface Observation {
   usable_pixels: number
   square_pixels: number
   downloaded_bytes: number
-  land?: { paired: number, different: number, vegetated: number, threshold: number, usable_cells: number, positive_ndbi: number, both_positive: number }
+  land?: { resolution_m: number, paired: number, different: number, vegetated: number, threshold: number, usable_cells: number, positive_ndbi: number, both_positive: number }
   preview_stride: number
   images: Record<'rgb' | 'mask', string> & Partial<Record<Layer, string>>
 }
 
 type ObservationFrame =
+  | { type: 'started', resolution: number }
   | { type: 'downloading' | 'measuring', downloaded_bytes: number }
   | { type: 'complete', data: Observation }
   | { type: 'error', data: { message: string } }
@@ -51,6 +52,7 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
   const result = shallowRef<Observation>()
   const phase = ref('')
   const pending = computed(() => !!phase.value)
+  const resolution = ref<number>()
   const downloaded = ref<number>()
   const error = ref('')
   const nearby = ref<string[]>([])
@@ -60,6 +62,7 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
     active?.abort()
     active = undefined
     phase.value = ''
+    resolution.value = undefined
     downloaded.value = undefined
     result.value = undefined
     error.value = ''
@@ -88,6 +91,10 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
       if (response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
         for await (const frame of readEvents(response.body, (text): ObservationFrame => JSON.parse(text))) {
           if (controller.signal.aborted) return
+          if (frame.type === 'started') {
+            resolution.value = frame.resolution
+            continue
+          }
           if (frame.type === 'complete') {
             data = frame.data
             break
@@ -126,6 +133,7 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
         error.value = 'The response could not be matched to this observation. Please retry.'
         return
       }
+      resolution.value = data.grid.transform[0]
       result.value = data
     } catch {
       if (!controller.signal.aborted) error.value = 'Observation unavailable. Check your connection and retry.'
@@ -136,5 +144,5 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
       }
     }
   }
-  return { day, result, pending, phase, downloaded, error, nearby, measure }
+  return { day, result, pending, phase, resolution, downloaded, error, nearby, measure }
 }

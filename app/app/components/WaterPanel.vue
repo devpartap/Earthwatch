@@ -2,7 +2,7 @@
 import type { Map as LibreMap } from 'maplibre-gl'
 import type { Square } from '../utils/square'
 
-const { map, square, name, processing, bytes } = defineProps<{ map: LibreMap, square: Square, name: string, processing: boolean, bytes?: number }>()
+const { map, square, name, processing, bytes, resolution } = defineProps<{ map: LibreMap, square: Square, name: string, processing: boolean, bytes?: number, resolution?: number }>()
 const hectares = defineModel<boolean>('hectares', { required: true })
 const collapsed = ref(false)
 const panel = useTemplateRef('panel')
@@ -51,6 +51,7 @@ onBeforeUnmount(() => { map.off('resize', frame) })
         <span class="block truncate text-base font-semibold" :title="name">{{ name }}</span>
         <span class="block text-xs text-neutral mt-0.5">
           <slot name="subtitle" />
+          <span v-if="resolution" class="whitespace-nowrap text-sky-200"> · {{ resolution }} m grid</span>
           <span v-if="bytes != null" class="whitespace-nowrap" :title="'Sentinel-2 imagery and catalogue · ' + bytes.toLocaleString() + ' bytes downloaded'">
             · ↓ {{ (bytes / 1e6).toFixed(2) }} MB
           </span>
@@ -66,6 +67,9 @@ onBeforeUnmount(() => { map.off('resize', frame) })
       </button>
     </div>
     <div v-show="!collapsed" ref="body" class="overflow-y-auto overscroll-contain px-4 py-4">
+      <p v-if="resolution && resolution > 10" class="mb-2 text-xs text-neutral">
+        {{ resolution / 10 }}× overview · Small features may be missed.
+      </p>
       <slot />
     </div>
   </section>

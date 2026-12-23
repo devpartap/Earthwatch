@@ -576,7 +576,7 @@ def test_forest_uses_normal_extent_check(search, model):
     assert not region["requires_resize"]
 
 
-@pytest.mark.parametrize("side, oversized", [(100_000, False), (100_001, True)])
+@pytest.mark.parametrize("side, oversized", [(100_000, False), (100_001, False)])
 def test_square_size_limit(side, oversized):
     # At the equator the padded longitude span determines the rounded side.
     half_width = (side - 0.5) / (2 * 1.2 * 111319.490793)

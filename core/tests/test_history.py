@@ -49,8 +49,9 @@ def test_worldwide_history(monkeypatch):
 
 
 def test_budget(monkeypatch):
+    monkeypatch.setenv("INDIA_ONLY", "false")
     monkeypatch.setattr(history, "covering_scenes", lambda *a: pytest.fail("unexpected search"))
-    assert events(side_meters=50000)[0]["type"] == "error"
+    assert events(side_meters=900000, latitude=20, longitude=78, first_year=2018, last_year=2023)[0]["type"] == "error"
 
 
 def tile(day, x, key):
@@ -446,32 +447,32 @@ def test_local_overlap_retries_and_reuses_pass(monkeypatch):
     assert last["day"] == "2022-02-16" and first["days_apart"] == 1
 
 
-def test_taupo_four_tiles_and_20m_areas(monkeypatch):
+def test_taupo_four_tiles_and_40m_areas(monkeypatch):
     monkeypatch.setenv("INDIA_ONLY", "false")
     job = history.History(history.WaterSeries(
         latitude=-38.806535, longitude=175.9311663, side_meters=39789,
         first_year=2020, last_year=2024, endpoints_only=True, analysis="combined",
     ))
-    assert job.resolution == 20 and job.epsg == 32760
+    assert job.resolution == 40 and job.epsg == 32760
     left, bottom, right, top = job.extent
-    width, height = (right-left)//20, (top-bottom)//20
+    width, height = (right-left)//40, (top-bottom)//40
 
     def scenes(reads, bbox, start, end, epsg):
         items = []
         for i in range(4):
-            x = left + (width//2)*20*(i % 2)
-            y = top - (height//2)*20*(i // 2)
+            x = left + (width//2)*40*(i % 2)
+            y = top - (height//2)*40*(i // 2)
             item = tile(start.replace(month=3), x, str(i))
             item["properties"]["platform"] = "sentinel-2b"
-            item["assets"]["green"].update({"proj:shape": [2*(height-height//2), 2*(width-width//2)],
+            item["assets"]["green"].update({"proj:shape": [4*(height-height//2), 4*(width-width//2)],
                                             "proj:transform": [10, 0, x, 0, -10, y]})
             items.append(item)
         return items + [items[0] | {"id": "duplicate"}]
 
     def read(reads, scene, name, epsg, extent, *, resolution):
-        assert resolution == 20
+        assert resolution == 40
         a, b, c, d = extent
-        return np.full(((d-b)//20, (c-a)//20), dict(scl=6, green=.4, nir=.2, red=.2)[name], "float32")
+        return np.full(((d-b)//40, (c-a)//40), dict(scl=6, green=.4, nir=.2, red=.2)[name], "float32")
 
     monkeypatch.setattr(history, "covering_scenes", scenes)
     monkeypatch.setattr(history, "read_band", read)
@@ -480,7 +481,7 @@ def test_taupo_four_tiles_and_20m_areas(monkeypatch):
     assert first["days_apart"] == 0 and first["pixels"] == job.total
     job.rows = [{"year": y} for y in job.request.years for _ in range(4)]
     result = job.compare()
-    assert result["means"][2020] == first["water_km2"] == job.total / 2500
+    assert result["means"][2020] == first["water_km2"] == job.total / 625
     assert result["comparisons"][4]["water_km2"] == first["water_km2"]
     assert 1570 < first["water_km2"] < 1600
 
@@ -492,3 +493,34 @@ def test_product_variants_under_separate_pass_ids(monkeypatch):
     monkeypatch.setattr(history, "covering_scenes", lambda *a: variants)
     options = job.candidates(2021, 0)
     assert len(options) == 1 and options[0]["tiles"] == variants[1:]
+
+
+def test_large_history_five_tiles(monkeypatch):
+    monkeypatch.setenv("INDIA_ONLY", "false")
+    monkeypatch.delenv("MAX_BBOX_KM", raising=False)
+    monkeypatch.setattr(preflight, "config", {})
+    job = history.History(history.WaterSeries(**(args | dict(
+        side_meters=120000, first_year=2018, last_year=2023,
+    ))))
+    assert job.resolution == 160
+    left, bottom, right, top = job.extent
+    tiles = []
+    for i in range(5):
+        item = tile("2018-02-15", left, str(i))
+        start = left + i * 160 * (job.inside.shape[1] // 5)
+        stop = right if i == 4 else start + 160 * (job.inside.shape[1] // 5)
+        item["properties"]["platform"] = "sentinel-2b"
+        item["assets"]["green"].update({"proj:shape": [(top-bottom)//10, (stop-start)//10],
+                                         "proj:transform": [10, 0, start, 0, -10, top]})
+        tiles.append(item)
+
+    def read(reads, scene, name, epsg, extent, *, resolution):
+        a, b, c, d = extent
+        return np.full(((d-b)//resolution, (c-a)//resolution),
+                       {"green": 2, "nir": 1, "scl": 6}[name], dtype="float32")
+
+    monkeypatch.setattr(history, "covering_scenes", lambda *args: tiles)
+    monkeypatch.setattr(history, "read_band", read)
+    row = job.sample()
+    assert row["scenes"] == list("01234")
+    assert row["water_km2"] == pytest.approx(job.total * .0256)

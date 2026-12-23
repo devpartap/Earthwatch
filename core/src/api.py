@@ -132,16 +132,20 @@ def observation_response(selection: ObservationSelection, progress=None) -> JSON
     headers = {"Cache-Control": "no-store"}
     if not observation_slots.acquire(blocking=False):
         return JSONResponse({"message": "Two observations are running. Try again shortly."}, 429)
+    started = monotonic()
     try:
         result = measure_water(selection, progress)
         logger.info(
-            "event=observation downloaded_bytes=%s", result.get("downloaded_bytes")
+            "event=observation downloaded_bytes=%s resolution_m=%s analysis=%s elapsed_ms=%d",
+            result.get("downloaded_bytes"), result["grid"]["transform"][0], selection.analysis,
+            (monotonic() - started) * 1000,
         )
         logger.debug("event=observation_result acquired=%s coverage=%s water_km2=%s green_km2=%s",
                      result.get("acquired"), result.get("coverage"),
                      result.get("water_km2"), result.get("green_km2"))
         return JSONResponse(result, headers=headers)
     except Unavailable as exc:
+        logger.warning("event=observation_unavailable reason=%s", exc)
         return JSONResponse({"message": str(exc)}, 422, headers=headers)
     except Exception as exc:
         logger.error("observation_failed error=%s", type(exc).__name__)
@@ -161,17 +165,17 @@ async def observe(selection: ObservationSelection, accept: str = Header("")) -> 
         updates = asyncio.Queue()
         disconnected = False
 
-        def progress(stage, downloaded):
+        def progress(stage, downloaded, resolution=None):
             if disconnected:
                 raise Unavailable("Observation cancelled.")
-            loop.call_soon_threadsafe(updates.put_nowait, (stage, downloaded))
+            loop.call_soon_threadsafe(updates.put_nowait, (stage, downloaded, resolution))
 
         worker = asyncio.create_task(run_in_threadpool(observation_response, selection, progress))
         worker.add_done_callback(lambda _: updates.put_nowait(None))
         try:
             while update := await updates.get():
-                stage, downloaded = update
-                yield "data: " + json.dumps(dict(type=stage, downloaded_bytes=downloaded)) + "\n\n"
+                stage, downloaded, resolution = update
+                yield "data: " + json.dumps(dict(type=stage, downloaded_bytes=downloaded, resolution=resolution)) + "\n\n"
             response = await worker
             kind = b"complete" if response.status_code == 200 else b"error"
             yield b'data: {"type":"' + kind + b'","data":' + response.body + b'}\n\n'
@@ -274,6 +278,7 @@ async def water_series(selection: HistoryRequest):
                 else:
                     terminal = frame("complete", **update["report"]["result"])
         except Unavailable as exc:
+            logger.warning("event=history_unavailable reason=%s", exc)
             terminal = frame("error", message=str(exc), retryable=False)
         except Exception as exc:
             if job is not None and job.reads.deadline - monotonic() < 1:
@@ -284,8 +289,10 @@ async def water_series(selection: HistoryRequest):
         finally:
             if job is not None:
                 logger.info(
-                    "event=history quarters_processed=%d downloaded_bytes=%d",
-                    len(job.rows), job.reads.downloaded,
+                    "event=history quarters_processed=%d downloaded_bytes=%d resolution_m=%d "
+                    "analysis=%s resumed=%s elapsed_ms=%d",
+                    len(job.rows), job.reads.downloaded, job.resolution, request.analysis,
+                    bool(selection.resume), (monotonic() - started) * 1000,
                 )
                 job.remaining -= monotonic() - started
                 job.expires = monotonic() + 900

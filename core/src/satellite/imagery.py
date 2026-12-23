@@ -1,6 +1,7 @@
 """Bounded reads of Earth Search Sentinel-2 COG windows."""
 
 import io
+import logging
 import os
 import re
 from datetime import UTC, date, datetime, timedelta
@@ -22,6 +23,7 @@ INVESTIGATION_TIMEOUT_SECONDS = int(os.getenv(
 if INVESTIGATION_TIMEOUT_SECONDS <= 0:
     raise ValueError("INVESTIGATION_TIMEOUT_SECONDS must be positive")
 
+logger = logging.getLogger("uvicorn.error.earthwatch")
 MAX_BYTES = 500_000_000
 BANDS = ("red", "green", "blue", "nir", "scl")
 
@@ -51,6 +53,8 @@ class Reads(requests.Session):
             try:
                 return self._range(url, start, length)
             except (requests.Timeout, ReadTimeoutError):
+                logger.warning("event=range_timeout attempt=%d requested_bytes=%d downloaded_bytes=%d",
+                               attempt + 1, length, self.downloaded)
                 self.timeout()  # Translate an exhausted deadline before retrying.
                 if attempt:
                     raise
@@ -116,27 +120,62 @@ class Cog(io.RawIOBase):
         return len(data)
 
 
+# Earth Search includes every asset by default, even with fields.include.
+# Keep the five measurement/preview assets and optional SWIR, without JP2 duplicates.
+CATALOGUE_FIELDS = {
+    "include": [f"properties.{key}" for key in (
+        "datetime", "proj:epsg", "eo:cloud_cover", "platform", "sat:relative_orbit",
+        "s2:datatake_id", "earthsearch:boa_offset_applied",
+    )],
+    "exclude": ["geometry", "links", "bbox", "assets.*-jp2", *[
+        f"assets.{key}" for key in (
+            "aot", "coastal", "granule_metadata", "nir08", "nir09", "rededge1",
+            "rededge2", "rededge3", "swir22", "thumbnail", "tileinfo_metadata", "visual", "wvp",
+        )
+    ]],
+}
+PAGE_SIZE = 250
+MAX_PAGES = 8
+
+
 def covering_scenes(reads, bbox, start, end, epsg):
-    payload = dict(collections=["sentinel-2-l2a"], bbox=bbox, limit=100,
+    payload = dict(collections=["sentinel-2-l2a"], bbox=bbox, limit=PAGE_SIZE, fields=CATALOGUE_FIELDS,
                    datetime=f"{start}T00:00:00Z/{end}T23:59:59.999Z")
     scenes = []
-    for _ in range(4):
+    before = reads.downloaded
+    returned = 0
+    cursors = []
+    for number in range(1, MAX_PAGES + 1):
         response = reads.post(SEARCH, json=payload, timeout=reads.timeout())
-        response.raise_for_status()
         reads.downloaded += len(response.content)
         if reads.downloaded > MAX_BYTES:
             raise Unavailable("Catalogue exceeds the download limit. Try a smaller square.")
+        response.raise_for_status()
         page = response.json()
-        scenes.extend(page["features"])
+        returned += len(page["features"])
+        scenes.extend(scene for scene in page["features"]
+                      if scene["properties"].get("proj:epsg") == epsg
+                      and all(k in scene["assets"] for k in BANDS))
         link = next((link for link in page.get("links", []) if link["rel"] == "next"), None)
-        if not link:
+        matched = page.get("context", {}).get("matched")
+        logger.debug("event=catalogue_page start=%s end=%s page=%d matched=%s returned=%d bytes=%d",
+                     start, end, number, matched, len(page["features"]), len(response.content))
+        # Earth Search can advertise an empty next page even after the final match.
+        if not link or returned == matched:
+            if isinstance(matched, int) and returned < matched:
+                raise OSError("Incomplete catalogue response")
+            logger.info("event=catalogue_complete start=%s end=%s pages=%d records=%d compatible=%d bytes=%d",
+                        start, end, number, returned, len(scenes), reads.downloaded - before)
+            return scenes
+        if isinstance(matched, int) and matched > PAGE_SIZE * MAX_PAGES:
             break
-        payload["next"] = link["body"]["next"]
-    else:
-        raise OSError("Incomplete catalogue search")
-
-    return [scene for scene in scenes if scene["properties"].get("proj:epsg") == epsg
-            and all(k in scene["assets"] for k in BANDS)]
+        cursor = link["body"]["next"]
+        if cursor in cursors:
+            raise OSError("Repeated catalogue cursor")
+        cursors.append(cursor)
+        payload = {**payload, "next": cursor}
+    logger.warning("event=catalogue_limit start=%s end=%s matched=%s returned=%d", start, end, matched, returned)
+    raise Unavailable(f"Catalogue search for {start} to {end} exceeds {MAX_PAGES} pages. Choose a smaller square.")
 
 
 def group_passes(scenes, start, end):
@@ -152,7 +191,7 @@ def group_passes(scenes, start, end):
     return groups
 
 
-def tile_bounds(tile, extent):
+def tile_bounds(tile, extent, resolution=10):
     """Intersect an aligned Sentinel grid with the requested projected window."""
     grid = tile["assets"]["green"]
     h, w = grid["proj:shape"]
@@ -162,6 +201,13 @@ def tile_bounds(tile, extent):
     left, bottom, right, top = extent
     a, b = max(x, left), max(y + h * dy, bottom)
     c, d = min(x + w * dx, right), min(y, top)
+    # Tile origins can differ by a fraction of a coarse pixel. Keep complete
+    # cells of the common grid only, letting overlapping tiles fill the edges.
+    if resolution > 20:
+        a += (left - a) % resolution
+        b += (top - b) % resolution
+        c -= (c - left) % resolution
+        d -= (d - top) % resolution
     if a < c and b < d and not any(v % 20 for v in (a, b, c, d)):
         return tuple(map(int, (a, b, c, d)))
 
@@ -172,21 +218,21 @@ def grid_window(bounds, extent, step=10):
     return np.s_[(top - d) // step:(top - b) // step, (a - left) // step:(c - left) // step]
 
 
-def covering_passes(reads, bbox, start, end, epsg, extent):
+def covering_passes(reads, bbox, start, end, epsg, extent, resolution=10):
     scenes = covering_scenes(reads, bbox, start, end, epsg)
     candidates = []
     for tiles in group_passes(scenes, start, end).values():
         parts = [(tile, bounds) for tile in sorted(tiles, key=lambda t: t["id"])
-                 if (bounds := tile_bounds(tile, extent))]
+                 if (bounds := tile_bounds(tile, extent, resolution))]
         full = [part for part in parts if part[1] == extent]
         if full:
             candidates.append([min(full, key=lambda part: part[0]["properties"]["eo:cloud_cover"])])
-        elif 1 < len(parts) <= 4 and shapely.union_all(
+        elif 1 < len(parts) and shapely.union_all(
             [shapely.box(*bounds) for _, bounds in parts]
         ).covers(shapely.box(*extent)):
             candidates.append(parts)
     if scenes and not candidates:
-        raise Unavailable("No single pass covers this square with up to four aligned tiles. Move or shrink the square.")
+        raise Unavailable("No single pass covers this square with aligned tiles in one UTM zone. Move or shrink the square.")
 
     def rank(parts):
         scene = parts[0][0]
@@ -196,10 +242,10 @@ def covering_passes(reads, bbox, start, end, epsg, extent):
     return sorted(candidates, key=rank)
 
 
-def find_scene(reads, bbox, day, epsg, extent):
+def find_scene(reads, bbox, day, epsg, extent, resolution=10):
     start, end = day - timedelta(days=5), min(datetime.now(UTC).date(), day + timedelta(days=5))
     nearby = set()
-    for parts in covering_passes(reads, bbox, start, end, epsg, extent):
+    for parts in covering_passes(reads, bbox, start, end, epsg, extent, resolution):
         acquired = parts[0][0]["properties"]["datetime"][:10]
         if acquired == str(day):
             return parts
@@ -225,6 +271,8 @@ def read_band(reads, scene, key, epsg, extent, *, resolution=10):
     if not re.fullmatch(r"https://sentinel-cogs\.s3\.us-west-2\.amazonaws\.com/sentinel-s2-l2a-cogs/[\w/.-]+\.tif", url):
         raise OSError("Unexpected asset source")
 
+    started = monotonic()
+    before = reads.downloaded
     header = reads.fetch_range(url, 0, 65536)
     handles = []
 
@@ -243,8 +291,11 @@ def read_band(reads, scene, key, epsg, extent, *, resolution=10):
         for handle in handles:
             if handle.failure is not None:
                 raise handle.failure from None
+    logger.debug("event=band_read band=%s resolution_m=%d shape=%s bytes=%d elapsed_ms=%d",
+                 key, max(20, resolution) if key in ("scl", "swir16") else resolution,
+                 values.shape, reads.downloaded - before, (monotonic() - started) * 1000)
     if key == "scl":
-        return values if resolution == 20 else values.repeat(2, axis=0).repeat(2, axis=1)
+        return values.repeat(2, axis=0).repeat(2, axis=1) if resolution == 10 else values
     return reflectance(values, asset["raster:bands"][0], scene["properties"]["earthsearch:boa_offset_applied"])
 
 
@@ -257,9 +308,14 @@ def read_window(opener, key, epsg, extent, resolution):
         if (src.window_bounds(window) != extent or min(window.col_off, window.row_off) < 0
                 or window.col_off + window.width > src.width or window.row_off + window.height > src.height):
             raise OSError("Misaligned window")
-        if resolution == 20 and step == 10:
-            if 2 not in src.overviews(1):
-                raise Unavailable("Missing 20 m overview. Choose a smaller square.")
-            shape = (int(window.height) // 2, int(window.width) // 2)
-            return src.read(1, window=window, out_shape=shape)
+        if resolution > step:
+            factor = resolution // step
+            levels = src.overviews(1)
+            if factor not in levels:
+                logger.warning("event=missing_overview band=%s factor=%d available=%s", key, factor, levels)
+                raise Unavailable(f"Missing {resolution} m overview for {key}. Choose a smaller square.")
+            if window.height % factor or window.width % factor:
+                raise OSError("Misaligned overview window")
+            shape = (int(window.height) // factor, int(window.width) // factor)
+            return src.read(1, window=window, out_shape=shape, resampling=rio.enums.Resampling.nearest)
         return src.read(1, window=window)

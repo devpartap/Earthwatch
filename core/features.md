@@ -7,7 +7,8 @@ Checked items have a working path. Scientific validation and broader coverage ha
 - [x] Interpret water and vegetation questions and resolve a map target.
 - [x] Check quarterly catalogue availability at the point and stream the preview.
 - [x] Fly from the globe to the map, then move, resize, reset and confirm a square.
-- [x] Share the server's `MAX_BBOX_KM` limit with the editor and enforce it before retrieval.
+- [x] Share the server's optional `MAX_BBOX_KM` limit with the editor and enforce it before retrieval.
+- [x] Select a common analysis grid from projected area, dates and bands, then show its resolution and downloaded MB in the report.
 
 ## Phase 1 · One water observation
 
@@ -15,7 +16,7 @@ Checked items have a working path. Scientific validation and broader coverage ha
 - [x] Show evidence in chat and support session follow-ups for explanations, layers, dates and new places.
 - [x] Choose an exact UTC date for a confirmed square and check the configured geographic restriction and resource limits.
 - [x] Find a covering Sentinel-2 L2A tile or suggest nearby dates when available.
-- [x] Read SCL first, align 20 m classes to the 10 m grid and exclude unusable pixels.
+- [x] Read SCL first, align classes to the chosen grid and exclude unusable pixels.
 - [x] Calculate NDWI and candidate water area, usable coverage and missing area in Python.
 - [x] Reproject true colour, NDWI and mask previews onto MapLibre with opacity, visibility, legends and original JPEG downloads.
 - [x] Inspect one observation in a collapsible panel with scene provenance, coverage and exclusions.
@@ -39,7 +40,7 @@ Checked items have a working path. Scientific validation and broader coverage ha
 
 ## Phase 4 · More investigations
 
-Use the Sentinel-2 scene classification layer (SCL) to skip unusable pixels in every measurement. Compare only pixels usable on both dates. Tests using B11 are experimental and use a 20 m grid.
+Use the Sentinel-2 scene classification layer (SCL) to skip unusable pixels in every measurement. Compare only pixels usable on both dates. B11 layers are experimental and use the coarser of 20 m and the selected grid.
 
 ### Any band set · Reuse existing maps
 

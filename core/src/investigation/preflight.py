@@ -456,10 +456,13 @@ personal details and street addresses."""
                  metric=metric, analysis=analysis, endpoints_only=endpoints_only), target
 
 
-def max_bbox_km() -> int:
-    limit = int(os.getenv("MAX_BBOX_KM", config.get("MAX_BBOX_KM", "100")))
-    if not 1 <= limit <= 100:
-        raise ValueError("MAX_BBOX_KM must be 1–100")
+def max_bbox_km() -> int | None:
+    value = os.getenv("MAX_BBOX_KM", config.get("MAX_BBOX_KM"))
+    if not value:
+        return None
+    limit = int(value)
+    if limit < 1:
+        raise ValueError("MAX_BBOX_KM must be positive")
     return limit
 
 
@@ -488,7 +491,7 @@ def square(latitude: float, longitude: float, box: tuple[float, float, float, fl
         side = ceil(1.2 * max((north - south) * vertical, (east - west) * horizontal))
     limit = max_bbox_km()
     return dict(type="region_suggested", latitude=latitude, longitude=longitude,
-                side_meters=side, max_side_km=limit, requires_resize=side > limit * 1000,
+                side_meters=side, max_side_km=limit, requires_resize=limit is not None and side > limit * 1000,
                 source="nominatim" if box else "fallback",
                 bounds=square_bounds(latitude, longitude, side))
 

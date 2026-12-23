@@ -1,5 +1,6 @@
 """One recent or exact-date, square-scoped Sentinel-2 surface observation."""
 
+import logging
 from base64 import b64encode
 from calendar import monthrange
 from datetime import UTC, date, datetime
@@ -17,7 +18,7 @@ from rasterio.transform import from_origin
 from rasterio.warp import transform_geom
 
 from satellite.catalogue import FIRST_FULL_YEAR, SEARCH
-from satellite.imagery import MAX_BYTES, Reads, Unavailable, covering_passes, find_scene, grid_window, read_band
+from satellite.imagery import BANDS, MAX_BYTES, Reads, Unavailable, covering_passes, find_scene, grid_window, read_band
 from analysis.indices import land_indices_20m, normalized_difference, water_moisture_20m
 from investigation.preflight import Analysis, india_only_enabled, max_bbox_km, metres_per_degree, square_bounds
 
@@ -61,7 +62,7 @@ def utm_epsg(latitude, longitude):
 
 def study_grid(selection):
     limit = max_bbox_km()
-    if selection.side_meters > limit * 1000:
+    if limit is not None and selection.side_meters > limit * 1000:
         raise Unavailable(f"Resize the square to at most {limit} km per side.")
     if selection.day and (selection.day.year < FIRST_FULL_YEAR or selection.day > datetime.now(UTC).date()):
         raise Unavailable(f"Choose a date between {FIRST_FULL_YEAR} and today.")
@@ -89,10 +90,34 @@ def study_grid(selection):
     left, bottom = floor(west / 20) * 20, floor(south / 20) * 20
     right, top = ceil(east / 20) * 20, ceil(north / 20) * 20
     shape = ((top - bottom) // 10, (right - left) // 10)
-    # Four uint16 channels and one quarter-resolution uint8 mask, plus optional 20 m B11.
-    if shape[0] * shape[1] * (8.75 if isinstance(selection, ObservationSelection) and selection.land_indices else 8.25) > MAX_BYTES:
-        raise Unavailable("Estimated imagery exceeds 500 MB. Choose a smaller square.")
     return bbox, epsg, polygon, (left, bottom, right, top), shape
+
+
+TARGET_BYTES = 350_000_000
+RESOLUTIONS = (10, 20, 40, 80, 160, 320)
+logger = logging.getLogger("uvicorn.error.earthwatch")
+
+
+def plan_grid(extent, bands, periods=1, candidates=1):
+    """Budget the enclosing projected raster, including padding and one SCL per candidate."""
+    left, bottom, right, top = extent
+    bands = sorted(set(bands) - {"scl"})
+    for resolution in RESOLUTIONS:
+        rows = ceil((top - bottom) / resolution)
+        cols = ceil((right - left) / resolution)
+        cells = rows * cols
+        estimate = cells * (2 * len(bands) + 1) * periods * candidates
+        if estimate > TARGET_BYTES:
+            logger.debug("event=grid_skipped resolution_m=%d cells=%d estimated_bytes=%d",
+                         resolution, cells, estimate)
+            continue
+        logger.info("event=grid_selected projected_km2=%.3f bands=%s mask=scl observations=%d "
+                    "candidates=%d resolution_m=%d overview=%dx rows=%d cols=%d "
+                    "estimated_bytes=%d target_bytes=%d limit_bytes=%d",
+                    (right-left)*(top-bottom)/1e6, ",".join(bands), periods, candidates,
+                    resolution, resolution // 10, rows, cols, estimate, TARGET_BYTES, MAX_BYTES)
+        return (left, top - rows * resolution, left + cols * resolution, top), (rows, cols), resolution
+    raise Unavailable("Even the 320 m grid exceeds the processing budget. Reduce the square or year range.")
 
 
 def water_index(green, nir, scl, inside):
@@ -169,15 +194,15 @@ def recent_start(end: date) -> date:
     return date(year, month, min(end.day, monthrange(year, month)[1]))
 
 
-def quality_grid(reads, parts, epsg, extent, shape):
+def quality_grid(reads, parts, epsg, extent, shape, resolution):
     """Use one source for all bands of a cell, preferring clear SCL in overlaps."""
     if len(parts) == 1:
-        return read_band(reads, parts[0][0], "scl", epsg, extent), None
+        return read_band(reads, parts[0][0], "scl", epsg, extent, resolution=resolution), None
     scl = np.zeros(shape, dtype="uint8")
-    owner = np.zeros(shape, dtype="uint8")
+    owner = np.zeros(shape, dtype="uint16")
     for index, (tile, bounds) in enumerate(parts):
-        window = grid_window(bounds, extent)
-        values = read_band(reads, tile, "scl", epsg, bounds)
+        window = grid_window(bounds, extent, resolution)
+        values = read_band(reads, tile, "scl", epsg, bounds, resolution=resolution)
         dest = scl[window]
         use = (dest == 0) | (((dest < 4) | (dest > 6)) & (values >= 4) & (values <= 6))
         dest[use] = values[use]
@@ -185,31 +210,33 @@ def quality_grid(reads, parts, epsg, extent, shape):
     return scl, owner
 
 
-def observation_band(reads, parts, owner, key, epsg, extent):
-    step = 2 if key == "swir16" else 1
+def observation_band(reads, parts, owner, key, epsg, extent, resolution):
+    step = 2 if resolution == 10 and key == "swir16" else 1
     if owner is None:
-        return read_band(reads, parts[0][0], key, epsg, extent)
+        return read_band(reads, parts[0][0], key, epsg, extent, resolution=resolution)
     # SCL and B11 share a 20 m grid. Each aligned 2x2 block has one owner.
     owners = owner[::step, ::step]
     result = np.full(owners.shape, np.nan, dtype="float32")
     for index, (tile, bounds) in enumerate(parts):
-        window = grid_window(bounds, extent, 10 * step)
+        window = grid_window(bounds, extent, resolution * step)
         use = owners[window] == index
         if use.any():
-            values = read_band(reads, tile, key, epsg, bounds)
+            values = read_band(reads, tile, key, epsg, bounds, resolution=resolution)
             result[window][use] = values[use]
     return result
 
 
-def input_bytes(parts, land):
-    cells = sum((c - a) * (d - b) // 100 for _, (a, b, c, d) in parts)
+def input_bytes(parts, land, resolution):
+    cells = sum((c - a) * (d - b) // resolution**2 for _, (a, b, c, d) in parts)
+    if resolution >= 20:
+        return cells, cells * (10 if land else 8)
     return cells // 4, cells * 8 + (cells // 2 if land else 0)
 
 
-def recent_scene(reads, bbox, epsg, extent, inside, land_indices=False):
+def recent_scene(reads, bbox, epsg, extent, inside, land_indices, resolution):
     end = datetime.now(UTC).date()
     start = recent_start(end)
-    passes = covering_passes(reads, bbox, start, end, epsg, extent)
+    passes = covering_passes(reads, bbox, start, end, epsg, extent, resolution)
     if not passes:
         raise Unavailable(f"No Sentinel-2 acquisitions from {start} to {end}.")
     total = int(inside.sum())
@@ -217,10 +244,10 @@ def recent_scene(reads, bbox, epsg, extent, inside, land_indices=False):
     most_clear = checked = reserved = 0
     for parts in passes[:6]:
         reads.timeout()
-        quality, reflectance = input_bytes(parts, land_indices)
+        quality, reflectance = input_bytes(parts, land_indices, resolution)
         if reads.downloaded + quality + max(reserved, reflectance) > MAX_BYTES:
             continue
-        scl, owner = quality_grid(reads, parts, epsg, extent, inside.shape)
+        scl, owner = quality_grid(reads, parts, epsg, extent, inside.shape, resolution)
         checked += 1
         count = int(np.count_nonzero(inside & (scl >= 4) & (scl <= 6)))
         if count > most_clear:
@@ -238,23 +265,26 @@ def recent_scene(reads, bbox, epsg, extent, inside, land_indices=False):
 def measure_water(selection: ObservationSelection, progress=None) -> dict:
     bbox, epsg, polygon, extent, shape = study_grid(selection)
     land = selection.land_indices
-    grid = from_origin(extent[0], extent[3], 10, 10)
+    extent, shape, resolution = plan_grid(extent, (*BANDS, "swir16") if land else BANDS)
+    if progress:
+        progress("started", 0, resolution)
+    grid = from_origin(extent[0], extent[3], resolution, resolution)
     inside = geometry_mask([polygon], shape, grid, invert=True)
     with Reads(progress) as reads:
         search = None
         if selection.day:
-            parts = find_scene(reads, bbox, selection.day, epsg, extent)
-            if reads.downloaded + sum(input_bytes(parts, land)) > MAX_BYTES:
+            parts = find_scene(reads, bbox, selection.day, epsg, extent, resolution)
+            if reads.downloaded + sum(input_bytes(parts, land, resolution)) > MAX_BYTES:
                 raise Unavailable("Estimated imagery exceeds 500 MB. Choose a smaller square.")
-            scl, owner = quality_grid(reads, parts, epsg, extent, shape)
+            scl, owner = quality_grid(reads, parts, epsg, extent, shape, resolution)
         else:
-            parts, scl, owner, search = recent_scene(reads, bbox, epsg, extent, inside, land)
+            parts, scl, owner, search = recent_scene(reads, bbox, epsg, extent, inside, land, resolution)
             day = date.fromisoformat(parts[0][0]["properties"]["datetime"][:10])
             selection = selection.model_copy(update={"day": day})
 
         def band(key):
             reads.timeout()
-            return observation_band(reads, parts, owner, key, epsg, extent)
+            return observation_band(reads, parts, owner, key, epsg, extent, resolution)
 
         if not np.any(inside & (scl >= 4) & (scl <= 6)):
             raise Unavailable("No clear pixels in the selected square. Try another date.")
@@ -279,6 +309,7 @@ def measure_water(selection: ObservationSelection, progress=None) -> dict:
             if any("swir16" not in tile["assets"] for tile, _ in parts):
                 raise Unavailable("B11 is unavailable. Try another date or disable experimental layers.")
             swir = band("swir16")
+            ratio = 2 if resolution == 10 else 1
             paired = different = vegetated = 0
             usable_cells = positive = overlap = 0
         if progress:
@@ -295,10 +326,10 @@ def measure_water(selection: ObservationSelection, progress=None) -> dict:
                 valid = inside[rows] & (scl[rows] >= 4) & (scl[rows] <= 6)
                 signals = land_indices_20m(
                     land_bands["red"][rows], land_bands["blue"][rows], nir[rows],
-                    swir[start // 2:(start + block) // 2], valid)
+                    swir[start // ratio:(start + block) // ratio], valid)
                 signals.update(water_moisture_20m(
                     land_bands["green"][rows], land_bands["red"][rows], nir[rows],
-                    swir[start // 2:(start + block) // 2], valid, GREEN_THRESHOLD))
+                    swir[start // ratio:(start + block) // ratio], valid, GREEN_THRESHOLD))
                 paired += int(np.isfinite(signals["mndwi"]).sum())
                 different += int(((signals["mndwi"] > 0) != (signals["ndwi20"] > 0)).sum())
                 vegetated += int(np.isfinite(signals["ndmi"]).sum())
@@ -307,7 +338,7 @@ def measure_water(selection: ObservationSelection, progress=None) -> dict:
                 positive += int(built.sum())
                 overlap += int((built & (signals["bsi"] > 0)).sum())
                 for key, signal in signals.items():
-                    indices[key] = signal.repeat(2, axis=0).repeat(2, axis=1)
+                    indices[key] = signal.repeat(ratio, axis=0).repeat(ratio, axis=1)
             counts += np.bincount(classes.ravel(), minlength=256)
             display_classes[dest] = classes[::stride, ::stride]
             for key, values in indices.items():
@@ -330,14 +361,14 @@ def measure_water(selection: ObservationSelection, progress=None) -> dict:
     return dict(
         **({"land": dict(usable_cells=usable_cells, positive_ndbi=positive, both_positive=overlap,
                          paired=paired, different=different, vegetated=vegetated, threshold=GREEN_THRESHOLD,
-                         resolution_m=20, bands=["B02", "B03", "B04", "B08", "B11"])} if land else {}),
+                         resolution_m=max(20, resolution), bands=["B02", "B03", "B04", "B08", "B11"])} if land else {}),
         search=search, sources=sources, **sources[0],
         selection=selection.model_dump(mode="json", exclude_unset=True), bbox=bbox,
         attribution=f"Contains modified Copernicus Sentinel data ({selection.day.year}) via Earth Search",
         method="-".join(display_indices) + "-v1", threshold=0 if analysis != "vegetation" else GREEN_THRESHOLD,
         green_threshold=GREEN_THRESHOLD if analysis != "water" else None, scl_classes=[4, 5, 6],
         grid=dict(epsg=epsg, transform=list(grid)[:6], shape=shape),
-        **areas(analysis, *map(int, counts[1:4])), usable_km2=round(usable * area, 4),
+        **areas(analysis, *map(int, counts[1:4]), cells_per_km2=(1000 / resolution)**2), usable_km2=round(usable * area, 4),
         missing_km2=round((total - usable) * area, 4), coverage=usable / total,
         water_share=int(counts[1]) / usable if analysis != "vegetation" else None,
         green_share=int(counts[2]) / usable if analysis != "water" else None,

@@ -47,7 +47,7 @@ def test_worldwide_grid(monkeypatch, lat, lon, epsg):
     assert measurements.study_grid(selection)[1] == epsg
 
 
-@pytest.mark.parametrize("lat,lon,side", [(90, 0, 1000), (0, 180, 1000), (-33, 151, 100000)])
+@pytest.mark.parametrize("lat,lon,side", [(90, 0, 1000), (0, 180, 1000), (-33, 151, 100001)])
 def test_worldwide_grid_limits(monkeypatch, lat, lon, side):
     monkeypatch.setenv("INDIA_ONLY", "false")
     response = client.post(url, json=dict(square, latitude=lat, longitude=lon, side_meters=side))
@@ -68,7 +68,7 @@ def test_config_limits_preview_and_processing(monkeypatch):
 @pytest.mark.parametrize("invalid", [
     {"day": "2015-01-01"}, {"day": "2100-01-01"}, {"side_meters": 9},
     {"bounds": {}}, {"side_meters": 100001}, {"latitude": 0, "longitude": 0},
-    {"latitude": 28.6139, "longitude": 77.209, "side_meters": 100000},
+    {"latitude": 28.6139, "longitude": 77.209, "side_meters": 100001},
     # Amritsar centre inside, western edge outside India.
     {"latitude": 31.63, "longitude": 74.87, "side_meters": 70000},
     # Offshore beyond the coastal allowance, and just across the land border.
@@ -126,7 +126,7 @@ def test_measurement_and_previews(monkeypatch, location):
         monkeypatch.setitem(preflight.config, "INDIA_ONLY", "false")
     selection = square | location
     scene = dict(id="synthetic", properties={"datetime": "2024-05-14T03:00:00Z"})
-    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-1])])
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-2])])
     shape = measurements.study_grid(measurements.Selection(**selection))[-1]
     scl = np.full(shape, 4)
     scl[20:30, 20:30] = 9
@@ -134,7 +134,7 @@ def test_measurement_and_previews(monkeypatch, location):
     green = np.full(shape, 0.1)
     green[20:40, 20:40] = 0.3
     bands = dict(scl=scl, green=green, nir=np.full(shape, 0.2))
-    monkeypatch.setattr(measurements, "read_band", lambda r, s, key, *args: bands.get(key, green).copy())
+    monkeypatch.setattr(measurements, "read_band", lambda r, s, key, *args, **kwargs: bands.get(key, green).copy())
     response = client.post(url, json=selection)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     data = response.json()
@@ -251,7 +251,7 @@ def test_recent_selection_checks_local_pixels_and_preserves_evidence(monkeypatch
     response.json.return_value = {"features": scenes}
     calls = []
 
-    def band(reads, scene, key, *args):
+    def band(reads, scene, key, *args, resolution=10):
         calls.append((scene["id"], key))
         if key != "scl":
             return np.full(shape, 0.1)
@@ -273,7 +273,7 @@ def test_recent_shortlist_is_bounded_and_clouds_are_unknown(monkeypatch):
     band = Mock(return_value=np.full((2, 2), 9))
     monkeypatch.setattr(measurements, "read_band", band)
     with imagery.Reads() as reads, pytest.raises(imagery.Unavailable, match="No clear pixels"):
-        measurements.recent_scene(reads, None, None, None, np.ones((2, 2), dtype=bool))
+        measurements.recent_scene(reads, None, None, None, np.ones((2, 2), dtype=bool), False, 10)
     assert band.call_count == 6
 
 
@@ -295,9 +295,9 @@ def test_green_observation(monkeypatch, analysis):
     selection = dict(square, analysis=analysis)
     shape = measurements.study_grid(measurements.Selection(**selection))[-1]
     scene = dict(id="synthetic", properties={"datetime": "2024-05-14T03:00:00Z"})
-    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-1])])
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-2])])
     values = dict(red=.1, nir=.3, green=.2, blue=.1, scl=4)
-    monkeypatch.setattr(measurements, "read_band", lambda r, s, key, *args: np.full(shape, values[key]))
+    monkeypatch.setattr(measurements, "read_band", lambda r, s, key, *args, **kwargs: np.full(shape, values[key]))
     result = client.post(url, json=selection).json()
     assert result["green_share"] == 1
     assert result["water_share"] == (0 if analysis == "combined" else None)
@@ -313,10 +313,10 @@ def test_green_observation(monkeypatch, analysis):
 
 def test_optional_land_layers(monkeypatch):
     scene = dict(id="synthetic", assets={"swir16": {}}, properties={"datetime": "2024-05-14T03:00:00Z"})
-    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-1])])
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-2])])
     shape = measurements.study_grid(measurements.Selection(**square))[-1]
 
-    def read(reads, item, key, *args):
+    def read(reads, item, key, *args, resolution=10):
         if key == "swir16":
             return np.full(tuple(n // 2 for n in shape), .4)
         return np.full(shape, 5 if key == "scl" else .2)
@@ -332,7 +332,7 @@ def test_optional_land_layers(monkeypatch):
     assert land["paired"] > 0 and land["different"] == land["vegetated"] == 0
     assert 0 < land["usable_cells"] == land["positive_ndbi"] == land["both_positive"]
     assert land["usable_cells"] * 4 <= result["usable_pixels"]
-    monkeypatch.setattr(measurements, "covering_passes", lambda *args: [[(scene, args[-1])]])
+    monkeypatch.setattr(measurements, "covering_passes", lambda *args: [[(scene, args[-2])]])
     monkeypatch.setattr(measurements, "MAX_BYTES", int(shape[0] * shape[1] * 9))
     recent = client.post(url, json={**{k: v for k, v in square.items() if k != "day"}, "land_indices": True})
     assert recent.json()["land"] == land
@@ -356,7 +356,7 @@ def test_four_tile_observation(monkeypatch, recent):
     monkeypatch.setattr(imagery, "covering_scenes", lambda *args: scenes[::-1])
     calls = []
 
-    def read(reads, tile, key, epsg, bounds):
+    def read(reads, tile, key, epsg, bounds, *, resolution):
         calls.append((tile["id"], key, bounds))
         assert bounds == imagery.tile_bounds(tile, extent)
         assert bounds[2] - bounds[0] == bounds[3] - bounds[1] == 60
@@ -385,14 +385,14 @@ def test_four_tile_observation(monkeypatch, recent):
 
 def test_observation_progress_is_driven_by_imagery_reads(monkeypatch):
     scene = dict(id="synthetic", properties={"datetime": "2024-05-14T03:00:00Z"})
-    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-1])])
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-2])])
     shape = measurements.study_grid(measurements.Selection(**square))[-1]
 
     def fetch(reads, url, start, length):
         reads.downloaded += length
         return bytes(length), length
 
-    def band(reads, scene, key, *args):
+    def band(reads, scene, key, *args, resolution=10):
         reads.fetch_range(key, 0, 100)
         return np.full(shape, 6 if key == "scl" else .2)
 
@@ -405,8 +405,8 @@ def test_observation_progress_is_driven_by_imagery_reads(monkeypatch):
         return [json.loads(frame.removeprefix("data: ")) for frame in response.text.strip().split("\n\n")]
 
     events = frames(square)
-    assert [event["type"] for event in events] == ["downloading"] * 5 + ["measuring", "complete"]
-    assert [event["downloaded_bytes"] for event in events[:-1]] == list(range(0, 501, 100))
+    assert [event["type"] for event in events] == ["started"] + ["downloading"] * 5 + ["measuring", "complete"]
+    assert [event["downloaded_bytes"] for event in events[1:-1]] == list(range(0, 501, 100))
     assert events[-1]["data"] == client.post(url, json=square).json()
     failure, = frames(dict(square, side_meters=100001))
     assert failure["type"] == "error" and "Resize" in failure["data"]["message"]
@@ -431,3 +431,126 @@ def test_20m_reflectance_overview(monkeypatch):
         monkeypatch.setattr(reads, "fetch_range", lambda url, start, length: (tif[start:start+length], len(tif)))
         result = imagery.read_band(reads, scene, "nir", 32760, (20, 0, 640, 600), resolution=20)
     np.testing.assert_array_equal(result, pixels[4::2, 2::2])
+    with pytest.raises(imagery.Unavailable, match="Missing 40 m overview"):
+        imagery.read_band(reads, scene, "nir", 32760, (0, 0, 640, 640), resolution=40)
+
+
+@pytest.mark.parametrize("periods,bands,expected", [
+    (4, ["green", "nir", "red"], 40),
+    (16, ["green", "nir", "red"], 80),
+    (20, ["green", "nir", "nir", "scl"], 80),
+    (20, ["green", "red", "nir"], 160),
+    (24, ["green", "nir"], 160),
+])
+def test_grid_thresholds(periods, bands, expected):
+    _, shape, resolution = measurements.plan_grid((0, 0, 100000, 100000), bands, periods, 2)
+    assert resolution == expected and shape == (100000 // expected,) * 2
+
+
+def test_padded_grid_crosses_budget_boundary():
+    extent, shape, resolution = measurements.plan_grid(
+        (20, 20, 100040, 100020), ["red", "green", "nir"], 16, 2
+    )
+    assert resolution == 160 and shape == (625, 626)
+    assert extent == (20, 20, 100180, 100020)
+
+
+def test_coarse_tile_edges_align_to_common_grid():
+    grid = {"proj:shape": [100, 100], "proj:transform": [10, 0, 40, 0, -10, 1040]}
+    tile = {"assets": {"green": grid}}
+    extent = (20, 20, 1300, 1300)
+    bounds = imagery.tile_bounds(tile, extent, 160)
+    assert bounds == (180, 180, 980, 980)
+    assert imagery.grid_window(bounds, extent, 160) == (slice(2, 7), slice(1, 6))
+
+
+def test_large_single_b11_grid(monkeypatch, caplog):
+    monkeypatch.delenv("MAX_BBOX_KM")
+    monkeypatch.setenv("INDIA_ONLY", "false")
+    monkeypatch.setattr(measurements, "TARGET_BYTES", 8_000_000)
+    scene = dict(id="mock", properties={"datetime": "2024-05-14T00:00:00Z"}, assets={"swir16": {}})
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-2])])
+
+    def read(reads, tile, key, epsg, bounds, *, resolution):
+        assert resolution == 160
+        a, b, c, d = bounds
+        return np.full(((d-b)//resolution, (c-a)//resolution),
+                       {"scl": 6, "green": .4}.get(key, .2), dtype="float32")
+
+    monkeypatch.setattr(measurements, "read_band", read)
+    result = client.post(url, json=dict(square, side_meters=120000, land_indices=True)).json()
+    assert result["grid"]["transform"][0] == result["land"]["resolution_m"] == 160
+    assert result["land"]["paired"] == result["water_pixels"] == result["square_pixels"]
+    assert result["water_km2"] == pytest.approx(result["water_pixels"] * .0256)
+    assert "resolution_m=160 overview=16x" in caplog.text
+
+
+@pytest.mark.parametrize("key,native", [("nir", 10), ("swir16", 20), ("scl", 20)])
+def test_overview_factors_follow_native_grid(monkeypatch, key, native):
+    from rasterio.enums import Resampling
+    from rasterio.io import MemoryFile
+    from rasterio.transform import from_origin
+
+    n = 1280 // native
+    pixels = np.arange(n * n, dtype="uint16").reshape(n, n)
+    with MemoryFile() as file:
+        with file.open(driver="GTiff", height=n, width=n, count=1, dtype="uint16",
+                       crs="EPSG:32643", transform=from_origin(0, 1280, native, native)) as dataset:
+            dataset.write(pixels, 1)
+            dataset.build_overviews([2, 4, 8, 16], Resampling.nearest)
+        tif = file.read()
+    asset = {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/test/band.tif",
+             "raster:bands": [{"scale": 1, "nodata": 65535}]}
+    scene = {"assets": {key: asset}, "properties": {"earthsearch:boa_offset_applied": True}}
+    with imagery.Reads() as reads:
+        monkeypatch.setattr(reads, "fetch_range", lambda url, start, length: (tif[start:start+length], len(tif)))
+        for resolution in [20, 40, 80, 160]:
+            result = imagery.read_band(reads, scene, key, 32643, (0, 0, 1280, 1280), resolution=resolution)
+            step = resolution // native
+            np.testing.assert_array_equal(result, pixels[::step, ::step])
+
+
+def catalogue_page(size, matched, cursor, offset=0):
+    response = Mock(content=b"page")
+    response.json.return_value = {
+        "context": {"matched": matched},
+        "features": [dict(id=str(i), properties={"proj:epsg": 32643 if i % 2 else 32642},
+                          assets=dict.fromkeys(imagery.BANDS)) for i in range(offset, offset + size)],
+        "links": [{"rel": "next", "href": "https://other.invalid",
+                   "body": {"next": cursor, "bbox": []}}] if cursor else [],
+    }
+    return response
+
+
+@pytest.mark.parametrize("sizes", [(100, 100, 100, 24), (250, 250, 250, 250, 13)])
+def test_catalogue_stops_at_match_count_even_with_next_link(sizes):
+    reads = Mock(downloaded=0)
+    reads.post.side_effect = [
+        catalogue_page(size, sum(sizes), f"cursor-{i}", sum(sizes[:i]))
+        for i, size in enumerate(sizes)
+    ]
+    bbox = [72.64, 18.85, 73.12, 19.31]
+    scenes = imagery.covering_scenes(reads, bbox, date(2020, 1, 1), date(2020, 3, 31), 32643)
+    assert len(scenes) == sum(sizes) // 2
+    assert reads.downloaded == len(sizes) * 4
+    assert reads.post.call_count == len(sizes)
+    for i, call in enumerate(reads.post.call_args_list):
+        assert call.args == (imagery.SEARCH,)
+        payload = call.kwargs["json"]
+        assert payload["bbox"] == bbox
+        assert payload.get("next") == (f"cursor-{i-1}" if i else None)
+        assert "assets.*-jp2" in payload["fields"]["exclude"]
+
+
+def test_catalogue_rejects_partial_or_repeating_pages():
+    reads = Mock(downloaded=0)
+    args = (reads, [72, 18, 73, 19], date(2020, 1, 1), date(2020, 3, 31), 32643)
+    reads.post.return_value = catalogue_page(1, 324, None)
+    with pytest.raises(OSError, match="Incomplete"):
+        imagery.covering_scenes(*args)
+    reads.post.return_value = catalogue_page(1, 324, "same")
+    with pytest.raises(OSError, match="Repeated"):
+        imagery.covering_scenes(*args)
+    reads.post.return_value = catalogue_page(1, imagery.PAGE_SIZE * imagery.MAX_PAGES + 1, "more")
+    with pytest.raises(imagery.Unavailable, match="exceeds"):
+        imagery.covering_scenes(*args)

@@ -12,7 +12,7 @@ from rasterio.transform import from_origin
 
 from satellite.catalogue import FIRST_FULL_YEAR
 from satellite.imagery import INVESTIGATION_TIMEOUT_SECONDS, MAX_BYTES, Reads, Unavailable, covering_scenes, grid_window, group_passes, read_band, tile_bounds
-from analysis.measurements import GREEN_THRESHOLD, Selection, areas, classify, jpeg, previews, study_grid
+from analysis.measurements import GREEN_THRESHOLD, Selection, areas, classify, jpeg, plan_grid, previews, study_grid
 
 
 class WaterSeries(Selection):
@@ -55,7 +55,7 @@ def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stri
     sources = []
     quality = np.zeros(inside.shape, dtype="uint8")
     for tile in sorted(tiles, key=lambda t: t["id"]):
-        bounds = tile_bounds(tile, extent)
+        bounds = tile_bounds(tile, extent, resolution)
         if bounds is None:
             continue
         window = grid_window(bounds, extent, resolution)
@@ -128,20 +128,13 @@ class History:
     def __init__(self, request):
         self.request = request
         self.bbox, self.epsg, polygon, self.extent, shape = study_grid(request)
-        # Two candidates with two or three uint16 bands and quarter-resolution SCL.
-        bytes_per_cell = 12.5 if request.analysis == "combined" else 8.5
-        self.resolution = 10
-        estimate = shape[0] * shape[1] * bytes_per_cell * request.periods
-        if request.periods == 8 and estimate > MAX_BYTES:
-            # One native SCL and two or three 2x reflectance overviews per date.
-            self.resolution = 20
-            shape = tuple(n // 2 for n in shape)
-            estimate = shape[0] * shape[1] * (14 if request.analysis == "combined" else 10) * request.periods
-        self.cells_per_km2 = (1000 // self.resolution) ** 2
-        if estimate > MAX_BYTES:
-            raise Unavailable(
-                "Estimated history exceeds 500 MB. Reduce the square or year range."
-            )
+        bands = ["nir"]
+        if request.analysis != "vegetation":
+            bands.append("green")
+        if request.analysis != "water":
+            bands.append("red")
+        self.extent, shape, self.resolution = plan_grid(self.extent, bands, request.periods, candidates=2)
+        self.cells_per_km2 = (1000 / self.resolution) ** 2
         self.inside = geometry_mask(
             [polygon],
             shape,
@@ -245,8 +238,6 @@ class History:
         options = self.candidates(self.request.years[year], q)
         best = None
         for option in sorted(options[:2], key=lambda c: c["distance"]):
-            if len(option["tiles"]) > 4:
-                continue
             self.screen(option)
             if best is None or option["pixels"] > best["pixels"]:
                 best = option
@@ -259,8 +250,6 @@ class History:
         ranked = []
         for i, left in enumerate(sides[0]):
             for j, right in enumerate(sides[1]):
-                if max(len(left["tiles"]), len(right["tiles"])) > 4:
-                    continue
                 rank = pair_rank(left, right)
                 if rank is not None:
                     ranked.append((rank, i, j))
@@ -293,7 +282,7 @@ class History:
 
     def preview_pair(self, quarter):
         # Two dates of RGB, NIR and quarter-resolution SCL, before tile overlap.
-        if self.reads.downloaded + self.inside.size * (18 if self.resolution == 20 else 16.5) > MAX_BYTES:
+        if self.reads.downloaded + self.inside.size * (18 if self.resolution >= 20 else 16.5) > MAX_BYTES:
             raise Unavailable("The remaining download budget is too small for both previews.")
         stride = (max(self.inside.shape) + 511) // 512
         left, _, _, top = self.extent

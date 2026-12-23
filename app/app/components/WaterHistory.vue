@@ -27,7 +27,7 @@ const result = ref<Result>()
 const downloaded = ref<number>()
 const total = ref(0)
 const epsg = ref(0)
-const resolution = ref(10)
+const resolution = ref<number>()
 const running = ref(false)
 const message = ref('')
 const retryable = ref(true)
@@ -146,7 +146,7 @@ onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>
-  <WaterPanel v-model:hectares="hectares" :bytes="downloaded" ref="report" :processing="running" :map="map" :square="square" :name="name">
+  <WaterPanel :resolution="resolution" v-model:hectares="hectares" :bytes="downloaded" ref="report" :processing="running" :map="map" :square="square" :name="name">
     <template #subtitle>
       {{ periodLabel(years) }} · {{ indices }}
     </template>
@@ -299,7 +299,7 @@ onBeforeUnmount(() => controller?.abort())
       <p v-if="result" class="text-xs">{{ result.common_pixels }} / {{ total }} shared pixels · {{ result.verified ? 'Model finding verified against Python' : 'Python comparison' }} {{ result.citations?.join(' · ') }}</p>
       <p class="text-xs my-2"><span v-if="analysis !== 'vegetation'">Water · NDWI (B03, B08) &gt; 0. </span><span v-if="analysis !== 'water'">Green · NDVI (B08, B04) &gt; {{ result?.green_threshold ?? 'provisional cutoff' }}. </span>SCL 4–6 · {{ resolution }} m · EPSG {{ epsg || '…' }}. Seasonal threshold unvalidated. At least 80% shared coverage required.</p>
       <p v-if="years.quarters === 8" class="text-xs">Pairs favor low, similar tile cloud cover and dates within 7 calendar days across years. If needed, limits widen to 15 days and 25% cloud cover.</p>
-      <p v-if="resolution === 20" class="text-xs">Large square · 20 m reflectance overviews and native 20 m quality masks.</p>
+
       <details v-for="(row,i) in rows" :key="i" class="py-1 text-xs break-all">
         <summary class="cursor-pointer tabular-nums">{{ row.year }} Q{{ row.quarter }} · {{ row.day || 'Gap' }} · {{ result?.matched[i] != null ? area(result.matched[i]!) + ' matched' : row.pixels + ' usable pixels' }}</summary>
         <p v-if="row.gap_reason">{{ row.gap_reason }}</p>
