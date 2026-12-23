@@ -23,7 +23,7 @@ def model(monkeypatch):
 
     parser = AsyncMock()
     parser.ainvoke.return_value = dict(raw=SimpleNamespace(usage_metadata=None), parsed=dict(
-        kind="waterbody", location="Dal Lake", region="", country="india", objective="minimum_annual_visible_water_area",
+        kind="waterbody", location="Dal Lake", objective="minimum_annual_visible_water_area",
         first_year=2021, last_year=2025, observation="annual",
     ))
     monkeypatch.setattr(preflight, "missing_quarters", AsyncMock(return_value=[]))
@@ -82,6 +82,13 @@ def test_globe_preview(model, question):
     model.ainvoke.assert_awaited_once()
 
 
+def test_driest_after_penultimate_year(model):
+    model.ainvoke.return_value["parsed"].update(first_year=2024, last_year=2026)
+    scope, target, _ = events("In what year after 2024 was Dal Lake the driest?")
+    assert (scope["first_year"], scope["last_year"], scope["quarters"]) == (2025, 2025, 4)
+    preflight.missing_quarters.assert_awaited_once_with(target["longitude"], target["latitude"], 2025, 2025)
+
+
 def test_maximum_period(model):
     model.ainvoke.return_value["parsed"].update(location="bhatsa reservoir", first_year=2020)
     scope, target, _ = events("Which year was Bhatsa Reservoir driest after 2019?")
@@ -97,7 +104,6 @@ def test_invalid_body(body, model):
 
 
 @pytest.mark.parametrize("fields,reason", [
-    (dict(location="Lake Victoria", country="outside_india"), "only locations in India"),
     (dict(location="Wular Lake"), "confirm the location"),
     (dict(location="Bhatsa Reservoir"), "confirm the location"),
     (dict(location=""), "confirm the location"),
@@ -120,20 +126,18 @@ def test_refusal_before_location(model, fields, reason):
     assert reason in result["message"]
 
 
-@pytest.mark.parametrize("setting,country", [
-    (None, "outside_india"), ("true", "india"), ("typo", "outside_india"),
-])
-def test_india_policy_uses_registry(model, monkeypatch, setting, country):
+@pytest.mark.parametrize("setting", [None, "true", "typo"])
+def test_india_policy_uses_registry(model, monkeypatch, setting):
     if setting:
         monkeypatch.setenv("INDIA_ONLY", setting)
-    model.ainvoke.return_value["parsed"].update(location="Lake Tahoe", country=country)
+    model.ainvoke.return_value["parsed"].update(location="Lake Tahoe")
     result, = events("When was Lake Tahoe driest?")
     assert "only locations in India" in result["message"]
 
 
 def test_international_preview(model, monkeypatch):
     monkeypatch.setenv("INDIA_ONLY", "false")
-    model.ainvoke.return_value["parsed"].update(location="Lake Tahoe", country="outside_india")
+    model.ainvoke.return_value["parsed"].update(location="Lake Tahoe")
     _, target, _ = events("When was Lake Tahoe driest?")
     assert target["name"] == "Lake Tahoe, USA"
 
@@ -181,8 +185,19 @@ lake = dict(display_name="Chilika Lake, Odisha, India", lat="19.6853195", lon="8
 question = "When was Chilika Lake driest?"
 
 
+@pytest.mark.parametrize("location", ["Kesar Lake", "Kesar Lake, Pune, Maharashtra", "Dal Lake, Dharamshala"])
+def test_full_location_reaches_map_search(search, model, location):
+    model.ainvoke.return_value["parsed"].update(location=location, first_year=2023, last_year=2023,
+                                               objective="visible_water_area")
+    search.return_value = response([dict(lake, display_name=location)])
+    scope, target, _ = events(f"Water cover of {location} in 2023")
+    assert search.await_args.kwargs["params"]["q"] == location.casefold()
+    assert target["name"] == location
+    assert (scope["first_year"], scope["last_year"], scope["quarters"]) == (2023, 2023, 4)
+
+
 def test_dynamic_location_and_cache(search, model):
-    model.ainvoke.return_value["parsed"].update(region="Odisha")
+    model.ainvoke.return_value["parsed"].update(location="Chilika Lake, Odisha")
     search.return_value = response([lake, dict(lake, category="tourism")])
     for cached in [False, True]:
         _, location, end = events("When was Chilika Lake in Odisha driest?")
@@ -223,10 +238,8 @@ def test_geocoder_failure_and_cooldown(search):
     assert search.await_count == 2
 
 
-def test_geocoder_skipped_for_invalid_dates_and_foreign_queries(search, model):
+def test_geocoder_skipped_for_invalid_dates(search, model):
     model.ainvoke.return_value["parsed"].update(first_year=1900)
-    events(question)
-    model.ainvoke.return_value["parsed"].update(first_year=2021, country="outside_india")
     events(question)
     search.assert_not_awaited()
 
@@ -239,7 +252,7 @@ def test_geocoder_skipped_for_invalid_dates_and_foreign_queries(search, model):
 def test_worldwide_city_search(search, model, monkeypatch, name, region, code, lat, lon):
     monkeypatch.setenv("INDIA_ONLY", "false")
     model.ainvoke.return_value["parsed"].update(
-        kind="city", location=name, region=region, country="outside_india",
+        kind="city", location=f"{name}, {region}",
         objective="visible_water_area", observation="recent", first_year=0, last_year=0,
     )
     search.return_value = response([dict(
@@ -308,12 +321,11 @@ def test_request_logs_isolate_streams_and_hide_inputs(model, caplog):
 def test_debug_agent_output(model, monkeypatch, caplog):
     caplog.set_level("DEBUG", logger="uvicorn.error.earthwatch")
     monkeypatch.setenv("GOOGLE_API_KEY", "test-private-key")
-    model.ainvoke.return_value["parsed"]["region"] = "test-private-key"
+    model.ainvoke.return_value["parsed"]["location"] = "Dal Lake, test-private-key"
     model.ainvoke.return_value["raw"].usage_metadata = {"input_tokens": 120, "output_tokens": 32}
     events("When was Dal Lake driest? private-question")
     record, = [r for r in caplog.records if "event=agent_output" in r.getMessage()]
-    assert '"location":"Dal Lake"' in record.getMessage()
-    assert '"region":"[redacted]"' in record.getMessage()
+    assert '"location":"Dal Lake, [redacted]"' in record.getMessage()
     assert "input_tokens=120 output_tokens=32" in record.getMessage()
     assert "private-question" not in caplog.text
     assert "test-private-key" not in caplog.text
@@ -459,7 +471,7 @@ def test_invalid_schema_retries_but_scope_rejection_does_not(model):
 ])
 def test_area_preview(model, question, name, region, first, last):
     model.ainvoke.return_value["parsed"].update(
-        objective="visible_water_area", location=name, region=region, country="unknown",
+        objective="visible_water_area", location=f"{name} {region}".strip(),
         first_year=first, last_year=last,
     )
     scope, target, _ = events(question)
@@ -542,7 +554,7 @@ def test_catalogue_unavailable():
 
 def test_inferred_state_is_not_sent_to_geocoder(search, model):
     model.ainvoke.return_value["parsed"].update(
-        location="Bengaluru", kind="city", region="Karnataka", objective="visible_water_area",
+        location="Bengaluru, Karnataka", kind="city", objective="visible_water_area",
         first_year=2024, last_year=2024,
     )
     search.return_value = response([dict(lake, display_name="Bengaluru", category="place", type="city")])

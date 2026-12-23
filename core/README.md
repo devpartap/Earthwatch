@@ -90,7 +90,7 @@ A question gets at most three distinct attempts within 28 seconds, each capped a
 
 ### Nominatim searches
 
-Try “When was Chilika Lake driest?” The backend uses local camera points where available. Otherwise it sends the extracted place name and optional region to Nominatim on submission. Avoid personal or confidential data. India mode requests `countrycodes=in` and checks the returned country code. Multiple matching places require a more specific question. Map coverage and feature tags can limit matches.
+Try “When was Chilika Lake driest?” The backend uses local camera points where available. Otherwise it sends the single extracted location including any stated qualifiers to Nominatim on submission. Avoid personal or confidential data. India mode requests `countrycodes=in` and checks the returned country code. Multiple matching places require a more specific question. Map coverage and feature tags can limit matches.
 
 **Follow the [public Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/).** Use only for moderate, user-triggered traffic. The maximum is one request per second across the entire application. No autocomplete, scheduled searches or systematic queries. Display [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) alongside map results and indicate cache hits. Data is available under ODbL.
 
