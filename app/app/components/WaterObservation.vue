@@ -177,7 +177,10 @@ onMounted(() => {
         <p v-if="analysis !== 'water'">Greenness alone cannot identify forests or plant health.</p>
         <strong class="block mt-4 mb-2">Technical details</strong>
         <div class="grid gap-2 reveal">
-          <p>{{ result.acquired }}<br><a class="underline text-sky-200" :href="result.source" target="_blank" rel="noopener noreferrer">{{ result.scene_id }} ↗</a></p>
+          <p v-for="tile in result.sources ?? [result]" :key="tile.scene_id">
+            {{ tile.acquired }}<br>
+            <a class="underline text-sky-200" :href="tile.source" target="_blank" rel="noopener noreferrer">{{ tile.scene_id }} ↗</a>
+          </p>
           <p>{{ result.method }}</p>
           <p v-if="result.land">Experimental layers average four clear 10 m cells per 20 m B11 cell. MNDWI uses B03 and B11 on the same cells as NDWI 20 m. NDMI uses B08 and B11 where 20 m NDVI exceeds {{ result.land.threshold }}. NDBI reverses that band order. BSI also uses B04 and B02.</p>
           <p v-if="analysis !== 'vegetation'">NDWI = (B03 − B08) / (B03 + B08). The provisional rule counts NDWI &gt; {{ result.threshold }}.</p>

@@ -14,6 +14,7 @@ export interface Observation {
   acquired: string
   search: { start: string, end: string, candidates: number, checked: number } | null
   cloud_percent: number | null
+  sources?: { scene_id: string, acquired: string, source: string, cloud_percent: number | null }[]
   scene_id: string
   source: string
   attribution: string

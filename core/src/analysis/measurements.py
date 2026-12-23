@@ -17,7 +17,7 @@ from rasterio.transform import from_origin
 from rasterio.warp import transform_geom
 
 from satellite.catalogue import FIRST_FULL_YEAR, SEARCH
-from satellite.imagery import MAX_BYTES, Reads, Unavailable, covering_scenes, find_scene, read_band
+from satellite.imagery import MAX_BYTES, Reads, Unavailable, covering_passes, find_scene, grid_window, read_band
 from analysis.indices import land_indices_20m, normalized_difference, water_moisture_20m
 from investigation.preflight import Analysis, india_only_enabled, max_bbox_km, metres_per_degree, square_bounds
 
@@ -169,33 +169,70 @@ def recent_start(end: date) -> date:
     return date(year, month, min(end.day, monthrange(year, month)[1]))
 
 
+def quality_grid(reads, parts, epsg, extent, shape):
+    """Use one source for all bands of a cell, preferring clear SCL in overlaps."""
+    if len(parts) == 1:
+        return read_band(reads, parts[0][0], "scl", epsg, extent), None
+    scl = np.zeros(shape, dtype="uint8")
+    owner = np.zeros(shape, dtype="uint8")
+    for index, (tile, bounds) in enumerate(parts):
+        window = grid_window(bounds, extent)
+        values = read_band(reads, tile, "scl", epsg, bounds)
+        dest = scl[window]
+        use = (dest == 0) | (((dest < 4) | (dest > 6)) & (values >= 4) & (values <= 6))
+        dest[use] = values[use]
+        owner[window][use] = index
+    return scl, owner
+
+
+def observation_band(reads, parts, owner, key, epsg, extent):
+    step = 2 if key == "swir16" else 1
+    if owner is None:
+        return read_band(reads, parts[0][0], key, epsg, extent)
+    # SCL and B11 share a 20 m grid. Each aligned 2x2 block has one owner.
+    owners = owner[::step, ::step]
+    result = np.full(owners.shape, np.nan, dtype="float32")
+    for index, (tile, bounds) in enumerate(parts):
+        window = grid_window(bounds, extent, 10 * step)
+        use = owners[window] == index
+        if use.any():
+            values = read_band(reads, tile, key, epsg, bounds)
+            result[window][use] = values[use]
+    return result
+
+
+def input_bytes(parts, land):
+    cells = sum((c - a) * (d - b) // 100 for _, (a, b, c, d) in parts)
+    return cells // 4, cells * 8 + (cells // 2 if land else 0)
+
+
 def recent_scene(reads, bbox, epsg, extent, inside, land_indices=False):
     end = datetime.now(UTC).date()
     start = recent_start(end)
-    scenes = covering_scenes(reads, bbox, start, end, epsg, extent)
-    if not scenes:
+    passes = covering_passes(reads, bbox, start, end, epsg, extent)
+    if not passes:
         raise Unavailable(f"No Sentinel-2 acquisitions from {start} to {end}.")
-    # Reserve four reflectance bands and one 20 m quality mask per candidate.
-    reserved = 8 * inside.size + (inside.size // 2 if land_indices else 0)
-    capacity = (MAX_BYTES - reads.downloaded - reserved) // (inside.size // 4)
-    if capacity < 1:
-        raise Unavailable("Estimated imagery exceeds 500 MB. Choose a smaller square.")
     total = int(inside.sum())
     best = None
-    most_clear = 0
-    checked = 0
-    for scene in scenes[:min(6, capacity)]:
+    most_clear = checked = reserved = 0
+    for parts in passes[:6]:
         reads.timeout()
-        scl = read_band(reads, scene, "scl", epsg, extent)
+        quality, reflectance = input_bytes(parts, land_indices)
+        if reads.downloaded + quality + max(reserved, reflectance) > MAX_BYTES:
+            continue
+        scl, owner = quality_grid(reads, parts, epsg, extent, inside.shape)
         checked += 1
         count = int(np.count_nonzero(inside & (scl >= 4) & (scl <= 6)))
         if count > most_clear:
-            best, most_clear = (scene, scl), count
+            best, most_clear = (parts, scl, owner), count
+            reserved = reflectance
         if count == total and total:
-            break  # Already optimal, including cloud cover and recency tie-breaks.
+            break
+    if not checked:
+        raise Unavailable("Estimated imagery exceeds 500 MB. Choose a smaller square.")
     if best is None:
-        raise Unavailable(f"No clear pixels in {checked} shortlisted scenes from {start} to {end}.")
-    return *best, dict(start=str(start), end=str(end), candidates=len(scenes), checked=checked)
+        raise Unavailable(f"No clear pixels in {checked} shortlisted passes from {start} to {end}.")
+    return *best, dict(start=str(start), end=str(end), candidates=len(passes), checked=checked)
 
 
 def measure_water(selection: ObservationSelection) -> dict:
@@ -206,16 +243,18 @@ def measure_water(selection: ObservationSelection) -> dict:
     with Reads() as reads:
         search = None
         if selection.day:
-            scene = find_scene(reads, bbox, selection.day, epsg, extent)
-            scl = read_band(reads, scene, "scl", epsg, extent)
+            parts = find_scene(reads, bbox, selection.day, epsg, extent)
+            if reads.downloaded + sum(input_bytes(parts, land)) > MAX_BYTES:
+                raise Unavailable("Estimated imagery exceeds 500 MB. Choose a smaller square.")
+            scl, owner = quality_grid(reads, parts, epsg, extent, shape)
         else:
-            scene, scl, search = recent_scene(reads, bbox, epsg, extent, inside, land)
-            day = date.fromisoformat(scene["properties"]["datetime"][:10])
+            parts, scl, owner, search = recent_scene(reads, bbox, epsg, extent, inside, land)
+            day = date.fromisoformat(parts[0][0]["properties"]["datetime"][:10])
             selection = selection.model_copy(update={"day": day})
 
         def band(key):
             reads.timeout()
-            return read_band(reads, scene, key, epsg, extent)
+            return observation_band(reads, parts, owner, key, epsg, extent)
 
         if not np.any(inside & (scl >= 4) & (scl <= 6)):
             raise Unavailable("No clear pixels in the selected square. Try another date.")
@@ -237,7 +276,7 @@ def measure_water(selection: ObservationSelection) -> dict:
             del values
         nir = band("nir")
         if land:
-            if "swir16" not in scene["assets"]:
+            if any("swir16" not in tile["assets"] for tile, _ in parts):
                 raise Unavailable("B11 is unavailable. Try another date or disable experimental layers.")
             swir = band("swir16")
             paired = different = vegetated = 0
@@ -279,15 +318,20 @@ def measure_water(selection: ObservationSelection) -> dict:
         total = int(inside.sum())
         images = previews(display_indices, display_classes, display_inside, rgb)
         reads.timeout()
+    sources = [
+        dict(scene_id=tile["id"], acquired=tile["properties"]["datetime"],
+             cloud_percent=tile["properties"].get("eo:cloud_cover"),
+             source=f"{SEARCH.removesuffix('/search')}/collections/sentinel-2-l2a/items/{tile['id']}")
+        for tile, _ in parts
+    ]
     area = abs(grid.determinant) / 1e6
     return dict(
         **({"land": dict(usable_cells=usable_cells, positive_ndbi=positive, both_positive=overlap,
                          paired=paired, different=different, vegetated=vegetated, threshold=GREEN_THRESHOLD,
                          resolution_m=20, bands=["B02", "B03", "B04", "B08", "B11"])} if land else {}),
-        search=search, cloud_percent=scene["properties"].get("eo:cloud_cover"),
-        selection=selection.model_dump(mode="json", exclude_unset=True), bbox=bbox, scene_id=scene["id"],
-        source=f"{SEARCH.removesuffix('/search')}/collections/sentinel-2-l2a/items/{scene['id']}",
-        acquired=scene["properties"]["datetime"], attribution=f"Contains modified Copernicus Sentinel data ({selection.day.year}) via Earth Search",
+        search=search, sources=sources, **sources[0],
+        selection=selection.model_dump(mode="json", exclude_unset=True), bbox=bbox,
+        attribution=f"Contains modified Copernicus Sentinel data ({selection.day.year}) via Earth Search",
         method="-".join(display_indices) + "-v1", threshold=0 if analysis != "vegetation" else GREEN_THRESHOLD,
         green_threshold=GREEN_THRESHOLD if analysis != "water" else None, scl_classes=[4, 5, 6],
         grid=dict(epsg=epsg, transform=list(grid)[:6], shape=shape),

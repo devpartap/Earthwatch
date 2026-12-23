@@ -6,12 +6,19 @@ Start a fresh chat for each row. Keep the same confirmed square within each comp
 | --- | --- |
 | In what year after 2020 was Dal Lake the driest? | Start at 2021. Show the lowest comparable annual mean visible water area in the square, ties or insufficient evidence. Explain the quarterly sampling and avoid a drought diagnosis. |
 | How much water is visible near Bhatsa Reservoir now? | Show the actual acquisition date, usable area and missing area. Zoom out to show how much of the reservoir lies outside the square. |
+| How much open water is visible in Lake Taupō, New Zealand, now? | With `INDIA_ONLY=false`, confirm the 39,789 m square at −38.806535, 175.9311663. Check all four source links under Info, a continuous overlay across tile edges and coverage for the selected square. Repeat with the returned UTC date. |
 | How much water is stored in Bhatsa Reservoir in litres? | Explain why area alone cannot answer this. No imagery work should start. |
 | Compare green cover in Mumbai in 2020 vs.2024 | Check eight quarters. Confirm the square before processing. Avoid citywide claims and explain why NDVI cannot count trees. |
 | Show water and vegetation near Dal Lake from 2021 to 2024 | Check sixteen quarters. Inspect shared coverage and distinguish a change in pixel classification from a proven cause. |
 | Show Dal Lake water on 2024-05-14 | Verify the exact date or a clear failure. Try “Show 2024-05-15” as a follow-up. Never silently substitute a nearby scene. |
 | Compare Dal Lake and Wular Lake | Ask for one place. Check that the map does not silently pick one. |
 | Show annual water near Dal Lake from 2016 to 2025 | Refuse the ten-year series before imagery retrieval and explain the six-year limit. |
+
+## Lake Taupō verification
+
+On 23 December 2026 the recent observation for the 39,789 m square above returned HTTP 200 in 151 seconds. It checked six of 18 passes and transferred 176,738,906 bytes. The 6 October 2026 UTC pass yielded 612.4542 km² of candidate open water in the selected square, with 99.58% usable coverage and 6.6475 km² excluded. The square can include other water or miss parts of the lake.
+
+The four Earth Search records were [S2B_60HUB_20261006_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_60HUB_20261006_0_L2A), [S2B_60HUC_20261006_1_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_60HUC_20261006_1_L2A), [S2B_60HVB_20261006_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_60HVB_20261006_0_L2A), [S2B_60HVC_20261006_0_L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_60HVC_20261006_0_L2A).
 
 ## Founder follow-ups
 

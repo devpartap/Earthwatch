@@ -11,7 +11,7 @@ from rasterio.features import geometry_mask
 from rasterio.transform import from_origin
 
 from satellite.catalogue import FIRST_FULL_YEAR
-from satellite.imagery import INVESTIGATION_TIMEOUT_SECONDS, MAX_BYTES, Reads, Unavailable, covering_scenes, read_band
+from satellite.imagery import INVESTIGATION_TIMEOUT_SECONDS, MAX_BYTES, Reads, Unavailable, covering_scenes, grid_window, group_passes, read_band, tile_bounds
 from analysis.measurements import GREEN_THRESHOLD, Selection, areas, classify, png, previews, study_grid
 
 
@@ -45,7 +45,6 @@ class WaterSeries(Selection):
 
 def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stride=None):
     """Fill each cell once, preferring the first valid tile in stable ID order."""
-    left, bottom, right, top = extent
     if preview_stride:
         inside = inside[::preview_stride, ::preview_stride]
         rgb = np.full((3, *inside.shape), np.nan, dtype="float32")
@@ -56,23 +55,10 @@ def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stri
     sources = []
     quality = np.zeros(inside.shape, dtype="uint8")
     for tile in sorted(tiles, key=lambda t: t["id"]):
-        grid = tile["assets"]["green"]
-        h, w = grid["proj:shape"]
-        dx, _, x, _, dy, y = grid["proj:transform"][:6]
-        a, b, c, d = map(
-            int,
-            (
-                max(x, left),
-                max(y + h * dy, bottom),
-                min(x + w * dx, right),
-                min(y, top),
-            ),
-        )
-        if a >= c or b >= d or any(v % 20 for v in (a, b, c, d)):
+        bounds = tile_bounds(tile, extent)
+        if bounds is None:
             continue
-        window = np.s_[
-            (top - d) // 10 : (top - b) // 10, (a - left) // 10 : (c - left) // 10
-        ]
+        window = grid_window(bounds, extent)
         if preview_stride:
             # Align every tile to the same sampling origin on the full grid.
             step = preview_stride
@@ -83,7 +69,7 @@ def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stri
         if not needed.any():
             continue
 
-        def band(name, scene=tile, bounds=(a, b, c, d)):
+        def band(name, scene=tile, bounds=bounds):
             reads.timeout()
             data = read_band(reads, scene, name, epsg, bounds)
             return data[sample].copy() if preview_stride else data
@@ -164,18 +150,8 @@ class History:
         start = date(self.request.years[year], 1 + 3 * q, 1)
         end = (start + timedelta(days=95)).replace(day=1) - timedelta(days=1)
         middle = start + (end - start) // 2
-        groups = defaultdict(list)
-        for tile in covering_scenes(
-            self.reads, self.bbox, start, end, self.epsg, self.extent, partial=True
-        ):
-            p = tile["properties"]
-            day = date.fromisoformat(p["datetime"][:10])
-            if start <= day <= end:
-                groups[
-                    day,
-                    p.get("platform"),
-                    p.get("sat:relative_orbit", p.get("s2:datatake_id", tile["id"])),
-                ].append(tile)
+        scenes = covering_scenes(self.reads, self.bbox, start, end, self.epsg)
+        groups = group_passes(scenes, start, end)
 
         def priority(pair):
             (day, *_), tiles = pair

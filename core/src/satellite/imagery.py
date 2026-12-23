@@ -3,12 +3,13 @@
 import io
 import os
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from time import monotonic
 
 import numpy as np
 import rasterio as rio
 import requests
+import shapely
 from rasterio.windows import from_bounds
 from urllib3.exceptions import HTTPError, ReadTimeoutError
 
@@ -112,7 +113,7 @@ class Cog(io.RawIOBase):
         return len(data)
 
 
-def covering_scenes(reads, bbox, start, end, epsg, extent, *, partial=False):
+def covering_scenes(reads, bbox, start, end, epsg):
     payload = dict(collections=["sentinel-2-l2a"], bbox=bbox, limit=100,
                    datetime=f"{start}T00:00:00Z/{end}T23:59:59.999Z")
     scenes = []
@@ -131,34 +132,74 @@ def covering_scenes(reads, bbox, start, end, epsg, extent, *, partial=False):
     else:
         raise OSError("Incomplete catalogue search")
 
-    compatible = []
-    for scene in scenes:
-        props, assets = scene["properties"], scene["assets"]
-        if (props.get("proj:epsg") != epsg or not all(k in assets for k in BANDS)):
-            continue
-        grid = assets["green"]
-        rows, cols = grid["proj:shape"]
-        dx, _, x, _, dy, y = grid["proj:transform"][:6]
-        left, bottom, right, top = extent
-        if partial or (x <= left and y >= top and x + cols * dx >= right and y + rows * dy <= bottom):
-            compatible.append(scene)
-    if scenes and not compatible and not partial:
-        raise Unavailable("No single compatible tile covers this square. Try a smaller square or another date.")
+    return [scene for scene in scenes if scene["properties"].get("proj:epsg") == epsg
+            and all(k in scene["assets"] for k in BANDS)]
 
-    def rank(scene):
-        props = scene["properties"]
-        return props["eo:cloud_cover"], -datetime.fromisoformat(props["datetime"]).timestamp(), scene["id"]
 
-    return sorted(compatible, key=rank)
+def group_passes(scenes, start, end):
+    groups = {}
+    for tile in scenes:
+        props = tile["properties"]
+        day = date.fromisoformat(props["datetime"][:10])
+        if start <= day <= end:
+            orbit = props.get("sat:relative_orbit") or props.get("s2:datatake_id")
+            platform = props.get("platform")
+            key = day, platform, orbit if platform and orbit else tile["id"]
+            groups.setdefault(key, []).append(tile)
+    return groups
+
+
+def tile_bounds(tile, extent):
+    """Intersect an aligned Sentinel grid with the requested projected window."""
+    grid = tile["assets"]["green"]
+    h, w = grid["proj:shape"]
+    dx, rx, x, ry, dy, y = grid["proj:transform"][:6]
+    if (dx, rx, ry, dy) != (10, 0, 0, -10) or x % 20 or y % 20:
+        return None
+    left, bottom, right, top = extent
+    a, b = max(x, left), max(y + h * dy, bottom)
+    c, d = min(x + w * dx, right), min(y, top)
+    if a < c and b < d and not any(v % 20 for v in (a, b, c, d)):
+        return tuple(map(int, (a, b, c, d)))
+
+
+def grid_window(bounds, extent, step=10):
+    a, b, c, d = bounds
+    left, _, _, top = extent
+    return np.s_[(top - d) // step:(top - b) // step, (a - left) // step:(c - left) // step]
+
+
+def covering_passes(reads, bbox, start, end, epsg, extent):
+    scenes = covering_scenes(reads, bbox, start, end, epsg)
+    candidates = []
+    for tiles in group_passes(scenes, start, end).values():
+        parts = [(tile, bounds) for tile in sorted(tiles, key=lambda t: t["id"])
+                 if (bounds := tile_bounds(tile, extent))]
+        full = [part for part in parts if part[1] == extent]
+        if full:
+            candidates.append([min(full, key=lambda part: part[0]["properties"]["eo:cloud_cover"])])
+        elif 1 < len(parts) <= 4 and shapely.union_all(
+            [shapely.box(*bounds) for _, bounds in parts]
+        ).covers(shapely.box(*extent)):
+            candidates.append(parts)
+    if scenes and not candidates:
+        raise Unavailable("No single pass covers this square with up to four aligned tiles. Move or shrink the square.")
+
+    def rank(parts):
+        scene = parts[0][0]
+        cloud = max(tile["properties"]["eo:cloud_cover"] for tile, _ in parts)
+        return cloud, -datetime.fromisoformat(scene["properties"]["datetime"]).timestamp(), scene["id"]
+
+    return sorted(candidates, key=rank)
 
 
 def find_scene(reads, bbox, day, epsg, extent):
     start, end = day - timedelta(days=5), min(datetime.now(UTC).date(), day + timedelta(days=5))
     nearby = set()
-    for scene in covering_scenes(reads, bbox, start, end, epsg, extent):
-        acquired = scene["properties"]["datetime"][:10]
+    for parts in covering_passes(reads, bbox, start, end, epsg, extent):
+        acquired = parts[0][0]["properties"]["datetime"][:10]
         if acquired == str(day):
-            return scene
+            return parts
         nearby.add(acquired)
     if nearby:
         raise Unavailable("No compatible scene on this date. Nearby acquisitions are "

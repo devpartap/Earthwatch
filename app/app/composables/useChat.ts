@@ -1,6 +1,10 @@
 import type { InjectionKey } from 'vue'
 import type { Layer, Observation } from './useObservation'
 
+function sceneIds(data: Observation) {
+  return data.sources?.map(tile => tile.scene_id).join(', ') ?? data.scene_id
+}
+
 function reading(data: Observation) {
   const parts = []
   if (data.water_km2 != null) parts.push(data.water_km2 + ' km² candidate water')
@@ -25,7 +29,7 @@ export function createChat(submitted: Ref<string>, observation: ComputedRef<stri
   function remember(result?: Observation) {
     if (!result) return
     archive.value.push(currentQuestion.value,
-      `${result.selection.day} · ${reading(result)} in the selected square · ${result.missing_km2} km² excluded · ${result.scene_id}`,
+      `${result.selection.day} · ${reading(result)} in the selected square · ${result.missing_km2} km² excluded · ${sceneIds(result)}`,
       ...turns.value)
     turns.value = []
   }
@@ -53,9 +57,11 @@ export function useFollowUp(place: string, result: Ref<Observation | undefined>,
     const data = result.value
     if (!data) return ''
     const search = data.search
-    const cloud = data.cloud_percent == null ? '' : ` Tile cloud cover was ${data.cloud_percent}%.`
+    const cloud = data.sources && data.sources.length > 1
+      ? ` I combined ${data.sources.length} tiles from the same pass and counted each pixel once.`
+      : data.cloud_percent == null ? '' : ` Tile cloud cover was ${data.cloud_percent}%.`
     return (search
-      ? `From ${search.start} to ${search.end}, I checked ${search.checked} of ${search.candidates} covering scenes, starting with the least cloudy. I picked the clearest square among those checked.`
+      ? `From ${search.start} to ${search.end}, I checked ${search.checked} of ${search.candidates} satellite passes, starting with the least cloudy. I picked the clearest square among those checked.`
       : 'I used the requested UTC date.') + cloud
   })
 
@@ -99,7 +105,7 @@ export function useFollowUp(place: string, result: Ref<Observation | undefined>,
           data.images.ndvi && `NDVI above ${data.green_threshold} indicates candidate green cover. This cutoff is provisional.`,
           data.unclear_km2 != null && 'Pixels meeting both rules are counted separately as unclear.',
         ].filter(Boolean).join(' '),
-        source: `Sentinel-2 L2A · ${data.acquired} · ${data.scene_id}. Open Technical details for the source.`,
+        source: `Sentinel-2 L2A · ${data.acquired} · ${sceneIds(data)}. See Info for source links.`,
         selection: selectionReason.value,
         limits: 'This square can include nearby features and miss parts of the named feature. A single view cannot establish a trend, depth, volume, drought or cause.',
         rgb: 'True colour shows visible light. Clouds and shadows can appear here.',

@@ -90,7 +90,7 @@ def test_overlap(monkeypatch):
 def test_resume(monkeypatch, wrong):
     calls = []
 
-    def scenes(reads, bbox, start, end, epsg, extent, partial):
+    def scenes(reads, bbox, start, end, epsg):
         reads.downloaded += 123
         calls.append(start)
         if len(calls) == 2:
@@ -181,9 +181,9 @@ def test_near_deadline_stops_before_network(monkeypatch):
 @pytest.mark.parametrize("analysis", ["vegetation", "combined"])
 def test_green_history(monkeypatch, analysis):
     seen = set()
+    left, _, _, top = history.study_grid(history.WaterSeries(**args))[3]
 
-    def scenes(reads, bbox, start, end, epsg, extent, partial):
-        left, bottom, right, top = extent
+    def scenes(reads, bbox, start, end, epsg):
         item = tile(start, left, str(start))
         item["assets"]["green"]["proj:transform"][-1] = top
         return [item]
@@ -223,7 +223,7 @@ def test_endpoint_history_resumes_without_intermediate_years(monkeypatch, latest
     dates = []
     interrupted = False
 
-    def scenes(reads, bbox, start, end, epsg, extent, partial):
+    def scenes(reads, bbox, start, end, epsg):
         nonlocal interrupted
         if len(dates) == 3 and not interrupted:
             interrupted = True

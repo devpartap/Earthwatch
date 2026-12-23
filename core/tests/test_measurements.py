@@ -1,6 +1,6 @@
 """Synthetic scenes only. No credentials, catalogue or network required."""
 
-from datetime import date
+from datetime import date, timedelta
 from io import BytesIO
 from unittest.mock import Mock
 from base64 import b64decode
@@ -111,8 +111,8 @@ def test_exact_date_and_full_tile():
                  properties={"datetime": "2024-05-14T03:00:00Z", "proj:epsg": 32643, "eo:cloud_cover": 18})
     response.json.return_value = dict(features=[scene])
     args = (reads, [74, 34, 75, 35], date(2024, 5, 14), 32643)
-    assert imagery.find_scene(*args, (0, 0, 1000, 1000)) == scene
-    with pytest.raises(imagery.Unavailable, match="single compatible"):
+    assert imagery.find_scene(*args, (0, 0, 1000, 1000)) == [(scene, (0, 0, 1000, 1000))]
+    with pytest.raises(imagery.Unavailable, match="single pass"):
         imagery.find_scene(*args, (0, 0, 1000, 1020))
     scene["properties"]["datetime"] = "2024-05-15T03:00:00Z"
     with pytest.raises(imagery.Unavailable, match="2024-05-15"):
@@ -125,7 +125,7 @@ def test_measurement_and_previews(monkeypatch, location):
         monkeypatch.setitem(preflight.config, "INDIA_ONLY", "false")
     selection = square | location
     scene = dict(id="synthetic", properties={"datetime": "2024-05-14T03:00:00Z"})
-    monkeypatch.setattr(measurements, "find_scene", lambda *args: scene)
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-1])])
     shape = measurements.study_grid(measurements.Selection(**selection))[-1]
     scl = np.full(shape, 4)
     scl[20:30, 20:30] = 9
@@ -230,11 +230,12 @@ def test_recent_selection_checks_local_pixels_and_preserves_evidence(monkeypatch
     del selection["day"]
     shape = measurements.study_grid(measurements.Selection(**selection))[-1]
     grid = {"proj:shape": [1000000, 1000000], "proj:transform": [10, 0, 0, 0, -10, 9000000]}
+    today = measurements.datetime.now(measurements.UTC).date()
     scenes = [
         dict(id=name, assets=dict.fromkeys(imagery.BANDS, grid), properties={
-            "datetime": f"2026-12-{day}T06:00:00Z", "eo:cloud_cover": cloud, "proj:epsg": 32643,
+            "datetime": f"{today - timedelta(days=age)}T06:00:00Z", "eo:cloud_cover": cloud, "proj:epsg": 32643,
         })
-        for name, day, cloud in [("older", 10, 3), ("newer", 11, 3), ("cloudy_here", 12, 1)]
+        for name, age, cloud in [("older", 2, 3), ("newer", 1, 3), ("cloudy_here", 0, 1)]
     ]
     response = imagery.Reads.request.return_value
     imagery.Reads.request.side_effect = None
@@ -250,7 +251,7 @@ def test_recent_selection_checks_local_pixels_and_preserves_evidence(monkeypatch
 
     monkeypatch.setattr(measurements, "read_band", band)
     result = client.post(url, json=selection).json()
-    assert result["selection"]["day"] == "2026-12-11"
+    assert result["selection"]["day"] == str(today - timedelta(days=1))
     assert result["scene_id"] == "newer" and result["cloud_percent"] == 3
     assert result["search"]["checked"] == 2 and result["search"]["candidates"] == 3
     assert calls[:2] == [("cloudy_here", "scl"), ("newer", "scl")]
@@ -260,7 +261,7 @@ def test_recent_selection_checks_local_pixels_and_preserves_evidence(monkeypatch
 
 
 def test_recent_shortlist_is_bounded_and_clouds_are_unknown(monkeypatch):
-    monkeypatch.setattr(measurements, "covering_scenes", lambda *args: [{}] * 12)
+    monkeypatch.setattr(measurements, "covering_passes", lambda *args: [[({}, (0, 0, 20, 20))]] * 12)
     band = Mock(return_value=np.full((2, 2), 9))
     monkeypatch.setattr(measurements, "read_band", band)
     with imagery.Reads() as reads, pytest.raises(imagery.Unavailable, match="No clear pixels"):
@@ -286,7 +287,7 @@ def test_green_observation(monkeypatch, analysis):
     selection = dict(square, analysis=analysis)
     shape = measurements.study_grid(measurements.Selection(**selection))[-1]
     scene = dict(id="synthetic", properties={"datetime": "2024-05-14T03:00:00Z"})
-    monkeypatch.setattr(measurements, "find_scene", lambda *args: scene)
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-1])])
     values = dict(red=.1, nir=.3, green=.2, blue=.1, scl=4)
     monkeypatch.setattr(measurements, "read_band", lambda r, s, key, *args: np.full(shape, values[key]))
     result = client.post(url, json=selection).json()
@@ -304,7 +305,7 @@ def test_green_observation(monkeypatch, analysis):
 
 def test_optional_land_layers(monkeypatch):
     scene = dict(id="synthetic", assets={"swir16": {}}, properties={"datetime": "2024-05-14T03:00:00Z"})
-    monkeypatch.setattr(measurements, "find_scene", lambda *args: scene)
+    monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-1])])
     shape = measurements.study_grid(measurements.Selection(**square))[-1]
 
     def read(reads, item, key, *args):
@@ -323,9 +324,52 @@ def test_optional_land_layers(monkeypatch):
     assert land["paired"] > 0 and land["different"] == land["vegetated"] == 0
     assert 0 < land["usable_cells"] == land["positive_ndbi"] == land["both_positive"]
     assert land["usable_cells"] * 4 <= result["usable_pixels"]
-    monkeypatch.setattr(measurements, "covering_scenes", lambda *args: [scene])
+    monkeypatch.setattr(measurements, "covering_passes", lambda *args: [[(scene, args[-1])]])
     monkeypatch.setattr(measurements, "MAX_BYTES", int(shape[0] * shape[1] * 9))
     recent = client.post(url, json={**{k: v for k, v in square.items() if k != "day"}, "land_indices": True})
     assert recent.json()["land"] == land
     scene["assets"].clear()
     assert "B11" in client.post(url, json=dict(square, land_indices=True)).json()["message"]
+
+
+@pytest.mark.parametrize("recent", [False, True])
+def test_four_tile_observation(monkeypatch, recent):
+    extent = (100, 100, 180, 180)
+    polygon = measurements.shapely.box(*extent)
+    monkeypatch.setattr(measurements, "study_grid", lambda _: ([], 32760, polygon, extent, (8, 8)))
+    day = measurements.datetime.now(measurements.UTC).date()
+    scenes = []
+    for name, x, y in [("a", 80, 200), ("b", 120, 200), ("c", 80, 160), ("d", 120, 160)]:
+        grid = {"proj:shape": [8, 8], "proj:transform": [10, 0, x, 0, -10, y]}
+        scenes.append(dict(id=name, assets=dict.fromkeys((*imagery.BANDS, "swir16"), grid),
+                           properties={"datetime": f"{day}T03:00:00Z", "proj:epsg": 32760,
+                                       "platform": "sentinel-2a", "sat:relative_orbit": 12,
+                                       "eo:cloud_cover": 1}))
+    monkeypatch.setattr(imagery, "covering_scenes", lambda *args: scenes[::-1])
+    calls = []
+
+    def read(reads, tile, key, epsg, bounds):
+        calls.append((tile["id"], key, bounds))
+        assert bounds == imagery.tile_bounds(tile, extent)
+        assert bounds[2] - bounds[0] == bounds[3] - bounds[1] == 60
+        if key == "scl":
+            return np.full((6, 6), 9 if tile["id"] == "a" else 6)
+        if key == "swir16":
+            return np.full((3, 3), .1)
+        return np.full((6, 6), .3 if key == "green" and tile["id"] == "b" else .2)
+
+    monkeypatch.setattr(measurements, "read_band", read)
+    query = dict(square, day=None if recent else str(day), land_indices=True)
+    result = client.post(url, json=query).json()
+    assert [t["scene_id"] for t in result["sources"]] == list("abcd")
+    assert result["square_pixels"] == 64 and result["usable_pixels"] == 60
+    assert result["water_pixels"] == 36 and result["land"]["paired"] == 15
+    assert result["coverage"] == 60 / 64
+    assert len(calls) == 24
+    calls.clear()
+    monkeypatch.setattr(measurements, "MAX_BYTES", 1000)
+    assert "500 MB" in client.post(url, json=query).json()["message"]
+    monkeypatch.setattr(measurements, "MAX_BYTES", imagery.MAX_BYTES)
+    scenes[-1]["properties"]["sat:relative_orbit"] = 13
+    assert "single pass" in client.post(url, json=query).json()["message"]
+    assert not calls
