@@ -7,8 +7,6 @@ const { map, region, target } = defineProps<{ map: LibreMap, region: Region, tar
 const { requested } = inject(chatKey)!
 const scope = inject<Ref<Scope>>('scope')!
 const annual = computed(() => scope.value?.first_year != null ? scope.value : undefined)
-const landIndices = ref(false)
-const analysis = ref(scope.value.analysis)
 const corners = ['nw', 'ne', 'se', 'sw']
 const emit = defineEmits<{ reset: [bounds?: Square['bounds']] }>()
 const confirmed = shallowRef<Square>()
@@ -127,28 +125,14 @@ onBeforeUnmount(() => {
   </Teleport>
   <Teleport to=".preview-stack">
     <section v-if="!confirmed" class="region-panel conversation text-sm" :class="{ expanded: details }" aria-label="Study area">
-      <div class="flex items-center justify-between gap-2 text-xs text-neutral">
-        <span class="truncate" :title="target.name">{{ target.name }}</span>
-        <button class="shrink-0 hover:text-white underline underline-offset-2" :aria-expanded="details" @click="details = !details">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="truncate font-semibold" :title="target.name">{{ target.name }}</h2>
+        <button class="shrink-0 text-xs text-neutral hover:text-white underline underline-offset-2" :aria-expanded="details" @click="details = !details">
           {{ details ? 'Hide details' : 'Preview details' }}
         </button>
       </div>
-      <h2 class="font-semibold mt-1" role="status">
-        <template v-if="requested === 'recent'">Find a clear view from the last three months?</template>
-        <template v-else-if="requested">Measure this square on {{ requested }} UTC?</template>
-        <template v-else-if="annual">Compare quarters in this square, {{ periodLabel(annual) }} · {{ annual.quarters }} quarters?</template>
-      </h2>
-      <label class="flex items-center justify-between mt-2 gap-2 text-xs">Measure
-        <select v-model="analysis" class="select select-sm rounded-xl w-auto bg-neutral-900 text-white">
-          <option value="water">Water · NDWI</option>
-          <option value="vegetation">Green cover · NDVI</option>
-          <option value="combined">Water + green cover</option>
-        </select>
-      </label>
-      <label v-if="!annual" class="flex items-center gap-2 mt-2 text-xs cursor-pointer">
-        <input v-model="landIndices" type="checkbox" class="checkbox checkbox-xs">
-        Experimental B11 layers · water, vegetation moisture, built-up and bare soil
-      </label>
+      <p v-if="annual" class="mt-1 text-xs">{{ periodLabel(annual) }} · {{ annual.quarters }} quarters</p>
+      <p v-else-if="requested && requested !== 'recent'" class="mt-1 text-xs">{{ requested }} UTC</p>
       <div class="flex flex-wrap justify-between items-center gap-2 mt-2">
         <span class="tabular-nums text-sky-200">{{ dimensions }}</span>
         <div class="flex gap-1 ml-auto">
@@ -165,9 +149,9 @@ onBeforeUnmount(() => {
         <p v-if="selection.side_meters < 10" role="alert">Choose at least 10 m per side.</p>
       </div>
     </section>
-    <WaterHistory :analysis="analysis" :map="map" :credits="credits" v-if="confirmed && annual" :square="confirmed" :years="annual" :name="target.name"
+    <WaterHistory :analysis="scope.analysis" :map="map" :credits="credits" v-if="confirmed && annual" :square="confirmed" :years="annual" :name="target.name"
       :dimensions="dimensions" @edit="edit" />
-    <WaterObservation :land-indices="landIndices" :analysis="analysis" v-else-if="confirmed" :square="confirmed" :map="map" :name="target.name"
+    <WaterObservation :analysis="scope.analysis" v-else-if="confirmed" :square="confirmed" :map="map" :name="target.name"
       :dimensions="dimensions" :credits="credits" @edit="edit" @reset="reset" />
   </Teleport>
 </template>

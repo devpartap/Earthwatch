@@ -10,7 +10,7 @@ You can also give a specific UTC day. For a 10 km square centred at 34.09722° N
 
 “Mumbai vegetation in 2024 vs in 2020” checks eight quarters across those two years. “Mumbai vegetation from 2020 to 2024” checks all 20 quarters. The results cover the confirmed square.
 
-Try “Compare water and vegetation near Dal Lake from 2023 to 2024”. Choose **Water**, **Green cover** or **Water + green cover** before confirming the square. Single observations include aligned true colour, index and classification layers. Combined histories show both areas, quarterly water-to-green ratios and first-to-last-year transition maps. NDVI above 0.3 is a provisional greenness rule awaiting independent seasonal validation. Vegetation can obscure water.
+Try “Compare water and vegetation near Dal Lake from 2023 to 2024”. Your question determines whether EarthWatch measures water, green cover or both in the confirmed square. Single observations include aligned true colour, index and classification layers. Combined histories show both areas, quarterly water-to-green ratios and first-to-last-year transition maps. NDVI above 0.3 is a provisional greenness rule awaiting independent seasonal validation. Vegetation can obscure water.
 
 A live combined run on [14 May 2024](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_43SDT_20240514_0_L2A) for a **1 km square** at 34.09722° N, 74.86278° E measured 0.6949 km² candidate water and 0.1852 km² candidate green cover (ratio 3.75). Of 9,999 cells, four were excluded and none met both rules. Contains modified Copernicus Sentinel data (2024) via Earth Search.
 

@@ -4,8 +4,8 @@ import type { Analysis } from '../composables/usePreflight'
 import type { Layer } from '../composables/useObservation'
 import type { Square } from '../utils/square'
 
-const { landIndices, analysis, map, square, dimensions, name, credits } = defineProps<{
-  landIndices: boolean, analysis: Analysis, map: LibreMap, square: Square, dimensions: string, name: string, credits: string
+const { landIndices = false, analysis, map, square, dimensions, name, credits } = defineProps<{
+  landIndices?: boolean, analysis: Analysis, map: LibreMap, square: Square, dimensions: string, name: string, credits: string
 }>()
 const emit = defineEmits<{ edit: [], reset: [] }>()
 const { day, result, pending, error, nearby, measure } = useObservation(square, analysis, landIndices)
