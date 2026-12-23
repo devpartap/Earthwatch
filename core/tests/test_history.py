@@ -48,7 +48,8 @@ def test_worldwide_history(monkeypatch):
     assert frames[-1]["type"] == "complete"
 
 
-def test_budget():
+def test_budget(monkeypatch):
+    monkeypatch.setattr(history, "covering_scenes", lambda *a: pytest.fail("unexpected search"))
     assert events(side_meters=50000)[0]["type"] == "error"
 
 
@@ -66,7 +67,7 @@ def tile(day, x, key):
     }
 
 
-def band(reads, scene, name, epsg, extent):
+def band(reads, scene, name, epsg, extent, *, resolution=10):
     a, b, c, d = extent
     return np.full(
         ((d - b) // 10, (c - a) // 10),
@@ -93,11 +94,11 @@ def test_resume(monkeypatch, wrong):
     def scenes(reads, bbox, start, end, epsg):
         reads.downloaded += 123
         calls.append(start)
-        if len(calls) == 2:
+        if len(calls) == 3:
             raise OSError()
         return [tile(start, 0, "a"), tile(start.replace(day=20), 0, "b")]
 
-    def mosaic(reads, tiles, epsg, extent, inside, analysis):
+    def mosaic(reads, tiles, epsg, extent, inside, analysis, *, resolution=10):
         value = 1 if tiles[0]["properties"]["datetime"].startswith("2022") else 0
         return np.where(inside, value, 255), ["synthetic"], {}
 
@@ -119,7 +120,7 @@ def test_resume(monkeypatch, wrong):
     assert events(resume=token, side_meters=120)[0]["type"] == "error"
     rest = events(resume=token)
     assert rest[0]["rows"][0]["day"] == "2021-01-20"
-    assert first[-1]["downloaded_bytes"] == rest[0]["downloaded_bytes"] == 246
+    assert first[-1]["downloaded_bytes"] == rest[0]["downloaded_bytes"] == 369
     assert rest[-1]["downloaded_bytes"] == 9 * 123
     assert len(calls) == 9
     assert rest[-1]["minima"] == [2021]
@@ -148,11 +149,11 @@ def test_matching():
 
 
 def test_coverage_beats_midpoint(monkeypatch):
-    job = history.History(history.WaterSeries(**args))
+    job = history.History(history.WaterSeries(**(args | {"last_year": 2021})))
     candidates = [tile("2021-02-15", 0, "near"), tile("2021-03-10", 0, "clear")]
     monkeypatch.setattr(history, "covering_scenes", lambda *a, **kw: candidates)
 
-    def mosaic(reads, tiles, epsg, extent, inside, analysis):
+    def mosaic(reads, tiles, epsg, extent, inside, analysis, *, resolution=10):
         scene = tiles[0]["id"]
         index = np.where(inside, 1, 255)
         if scene == "near":
@@ -188,7 +189,7 @@ def test_green_history(monkeypatch, analysis):
         item["assets"]["green"]["proj:transform"][-1] = top
         return [item]
 
-    def read(reads, scene, name, epsg, extent):
+    def read(reads, scene, name, epsg, extent, *, resolution=10):
         seen.add(name)
         early = scene["id"].startswith("2021")
         values = dict(nir=.2, scl=4, red=.2 if early else .05, green=.3 if early else .1)
@@ -225,14 +226,14 @@ def test_endpoint_history_resumes_without_intermediate_years(monkeypatch, latest
 
     def scenes(reads, bbox, start, end, epsg):
         nonlocal interrupted
-        if len(dates) == 3 and not interrupted:
+        if len(dates) == 2 and not interrupted:
             interrupted = True
             raise OSError()
         dates.append((start.year, start.month))
         return [tile(start, 0, str(start))]
 
-    def mosaic(reads, tiles, epsg, extent, inside, analysis):
-        code = 2 if dates[-1][0] == latest else 0
+    def mosaic(reads, tiles, epsg, extent, inside, analysis, *, resolution=10):
+        code = 2 if tiles[0]["id"].startswith(str(latest)) else 0
         return np.where(inside, code, 255), [tiles[0]["id"]], {}
 
     monkeypatch.setattr(history, "covering_scenes", scenes)
@@ -240,12 +241,12 @@ def test_endpoint_history_resumes_without_intermediate_years(monkeypatch, latest
     monkeypatch.setattr(preflight, "API_KEY", None)
     request = dict(first_year=2020, last_year=latest, analysis="vegetation", endpoints_only=True)
     first = events(**request)
-    assert len(first) == 5 and first[-1]["type"] == "error"
+    assert len(first) == 3 and first[-1]["type"] == "error"
     request["resume"] = first[0]["token"]
     assert events(**(request | {"endpoints_only": False}))[0]["type"] == "error"
     rest = events(**request)
-    assert len(rest[0]["rows"]) == 3
-    assert dates == [(year, month) for year in (2020, latest) for month in (1, 4, 7, 10)]
+    assert len(rest[0]["rows"]) == 1
+    assert dates == [(year, month) for month in (1, 4, 7, 10) for year in (2020, latest)]
     assert rest[-1]["mean_change_km2"] == first[0]["total"] / 10000
     assert set(rest[-1]["means"]) == {"2020", str(latest)}
 
@@ -284,7 +285,7 @@ def test_mumbai_pair_partial_coverage():
 
 
 def test_cloud_exclusions_after_overlap(monkeypatch):
-    def cloudy(reads, scene, name, epsg, extent):
+    def cloudy(reads, scene, name, epsg, extent, *, resolution=10):
         values = band(reads, scene, name, epsg, extent)
         if scene["id"] == "a" and name == "scl":
             values[:] = 9
@@ -315,7 +316,7 @@ def test_pair_preview(monkeypatch, analysis, pair):
         scene["assets"]["green"]["proj:transform"][5] = top
         job.preview_tiles[i] = [scene]
 
-    def synthetic(reads, scene, name, epsg, extent):
+    def synthetic(reads, scene, name, epsg, extent, *, resolution=10):
         reads.downloaded += 10
         value = {"scl": 4, "nir": 0.2, "red": 0.05 if scene["id"] == "1" else 0.25,
                  "green": 0.1, "blue": 0.15}[name]
@@ -395,3 +396,99 @@ def test_change_and_frequency_exclude_gaps():
     assert counts.reshape(-1, 2)[cells[:3]].tolist() == [[1, 1], [1, 2], [2, 2]]
     job.masks[0] = np.packbits(valid), np.packbits(np.zeros_like(valid))
     assert job.compare()["change"][1]["water"]["relative"] is None
+
+
+@pytest.mark.parametrize("day,cloud,fallback", [(26, 1, False), (31, 14, True), (31, 26, None)])
+def test_seasonal_selection(monkeypatch, day, cloud, fallback):
+    job = history.History(history.WaterSeries(**(args | {"first_year": 2020, "last_year": 2024}),
+                                              endpoints_only=True))
+    def scenes(reads, bbox, start, end, epsg):
+        if start.year == 2020:
+            return [tile("2020-10-19", 0, "first")]
+        close = tile(f"2024-10-{day}", 0, "close")
+        close["properties"]["eo:cloud_cover"] = cloud
+        return [tile("2024-11-20", 0, "late"), close]
+
+    reads = []
+    def mosaic(read, tiles, epsg, extent, inside, analysis, **kwargs):
+        reads.append(tiles[0]["id"])
+        return np.where(inside, 1, 255), [reads[-1]], {}
+
+    monkeypatch.setattr(history, "covering_scenes", scenes)
+    monkeypatch.setattr(history, "mosaic", mosaic)
+    first, last = job.sample_pair(3)
+    if fallback is None:
+        assert not reads and not job.masks and first["gap_reason"] == last["gap_reason"]
+    else:
+        assert reads == ["first", "close"]
+        assert last["fallback"] is fallback and first["days_apart"] == day - 19
+
+
+def test_local_overlap_retries_and_reuses_pass(monkeypatch):
+    job = history.History(history.WaterSeries(**args))
+    def scenes(reads, bbox, start, end, epsg):
+        if start.year == 2021:
+            return [tile("2021-02-15", 0, "first")]
+        return [tile("2022-02-15", 0, "cloudy"), tile("2022-02-16", 0, "clear")]
+
+    calls = []
+    def mosaic(reads, tiles, epsg, extent, inside, analysis, **kwargs):
+        calls.append(tiles[0]["id"])
+        cells = np.where(inside, 1, 255)
+        if calls[-1] == "cloudy":
+            cells[:len(cells)//2] = 255
+        return cells, [calls[-1]], {}
+
+    monkeypatch.setattr(history, "covering_scenes", scenes)
+    monkeypatch.setattr(history, "mosaic", mosaic)
+    first, last = job.sample_pair(0)
+    assert calls == ["first", "cloudy", "clear"]
+    assert last["day"] == "2022-02-16" and first["days_apart"] == 1
+
+
+def test_taupo_four_tiles_and_20m_areas(monkeypatch):
+    monkeypatch.setenv("INDIA_ONLY", "false")
+    job = history.History(history.WaterSeries(
+        latitude=-38.806535, longitude=175.9311663, side_meters=39789,
+        first_year=2020, last_year=2024, endpoints_only=True, analysis="combined",
+    ))
+    assert job.resolution == 20 and job.epsg == 32760
+    left, bottom, right, top = job.extent
+    width, height = (right-left)//20, (top-bottom)//20
+
+    def scenes(reads, bbox, start, end, epsg):
+        items = []
+        for i in range(4):
+            x = left + (width//2)*20*(i % 2)
+            y = top - (height//2)*20*(i // 2)
+            item = tile(start.replace(month=3), x, str(i))
+            item["properties"]["platform"] = "sentinel-2b"
+            item["assets"]["green"].update({"proj:shape": [2*(height-height//2), 2*(width-width//2)],
+                                            "proj:transform": [10, 0, x, 0, -10, y]})
+            items.append(item)
+        return items + [items[0] | {"id": "duplicate"}]
+
+    def read(reads, scene, name, epsg, extent, *, resolution):
+        assert resolution == 20
+        a, b, c, d = extent
+        return np.full(((d-b)//20, (c-a)//20), dict(scl=6, green=.4, nir=.2, red=.2)[name], "float32")
+
+    monkeypatch.setattr(history, "covering_scenes", scenes)
+    monkeypatch.setattr(history, "read_band", read)
+    first, last = job.sample_pair(0)
+    assert first["scenes"] == last["scenes"] == ["0", "1", "2", "3"]
+    assert first["days_apart"] == 0 and first["pixels"] == job.total
+    job.rows = [{"year": y} for y in job.request.years for _ in range(4)]
+    result = job.compare()
+    assert result["means"][2020] == first["water_km2"] == job.total / 2500
+    assert result["comparisons"][4]["water_km2"] == first["water_km2"]
+    assert 1570 < first["water_km2"] < 1600
+
+
+def test_product_variants_under_separate_pass_ids(monkeypatch):
+    job = history.History(history.WaterSeries(**args))
+    variants = [tile("2021-02-15", 0, key) for key in ("old", "new")]
+    variants[0]["properties"]["eo:cloud_cover"] = 2
+    monkeypatch.setattr(history, "covering_scenes", lambda *a: variants)
+    options = job.candidates(2021, 0)
+    assert len(options) == 1 and options[0]["tiles"] == variants[1:]

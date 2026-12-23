@@ -403,3 +403,24 @@ def test_observation_progress_is_driven_by_imagery_reads(monkeypatch):
     assert events[-1]["data"] == client.post(url, json=square).json()
     failure, = frames(dict(square, side_meters=100001))
     assert failure["type"] == "error" and "Resize" in failure["data"]["message"]
+
+
+def test_20m_reflectance_overview(monkeypatch):
+    from rasterio.enums import Resampling
+    from rasterio.io import MemoryFile
+    from rasterio.transform import from_origin
+
+    pixels = np.arange(64 * 64, dtype="uint16").reshape(64, 64)
+    with MemoryFile() as file:
+        with file.open(driver="GTiff", height=64, width=64, count=1, dtype="uint16",
+                       crs="EPSG:32760", transform=from_origin(0, 640, 10, 10)) as dataset:
+            dataset.write(pixels, 1)
+            dataset.build_overviews([2], Resampling.nearest)
+        tif = file.read()
+    asset = {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/test/B08.tif",
+             "raster:bands": [{"scale": 1, "nodata": 65535}]}
+    scene = {"assets": {"nir": asset}, "properties": {"earthsearch:boa_offset_applied": True}}
+    with imagery.Reads() as reads:
+        monkeypatch.setattr(reads, "fetch_range", lambda url, start, length: (tif[start:start+length], len(tif)))
+        result = imagery.read_band(reads, scene, "nir", 32760, (20, 0, 640, 600), resolution=20)
+    np.testing.assert_array_equal(result, pixels[4::2, 2::2])

@@ -43,7 +43,7 @@ class WaterSeries(Selection):
         return 4 * len(self.years)
 
 
-def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stride=None):
+def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stride=None, resolution=10):
     """Fill each cell once, preferring the first valid tile in stable ID order."""
     if preview_stride:
         inside = inside[::preview_stride, ::preview_stride]
@@ -58,7 +58,7 @@ def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stri
         bounds = tile_bounds(tile, extent)
         if bounds is None:
             continue
-        window = grid_window(bounds, extent)
+        window = grid_window(bounds, extent, resolution)
         if preview_stride:
             # Align every tile to the same sampling origin on the full grid.
             step = preview_stride
@@ -71,7 +71,7 @@ def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stri
 
         def band(name, scene=tile, bounds=bounds):
             reads.timeout()
-            data = read_band(reads, scene, name, epsg, bounds)
+            data = read_band(reads, scene, name, epsg, bounds, resolution=resolution)
             return data[sample].copy() if preview_stride else data
 
         scl = band("scl")
@@ -112,26 +112,47 @@ def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stri
     return classes, sources, {key: int(n) for key, n in reasons.items() if n}
 
 
+def pair_rank(left, right):
+    # Use a leap year so February 29 exists and March dates match exactly.
+    a, b = left["cloud"], right["cloud"]
+    gap = abs((left["day"].replace(year=2000) - right["day"].replace(year=2000)).days)
+    worst, difference = max(a, b), abs(a - b)
+    if gap > 15 or worst > 25 or difference > 15:
+        return None
+    fallback = gap > 7 or worst > 10 or difference > 5
+    score = 0.4 * worst / 20 + 0.2 * difference / 20 + 0.4 * gap / 30
+    return fallback, score, gap, worst, difference, left["distance"] + right["distance"]
+
+
 class History:
     def __init__(self, request):
         self.request = request
         self.bbox, self.epsg, polygon, self.extent, shape = study_grid(request)
         # Two candidates with two or three uint16 bands and quarter-resolution SCL.
         bytes_per_cell = 12.5 if request.analysis == "combined" else 8.5
-        if shape[0] * shape[1] * bytes_per_cell * request.periods > MAX_BYTES:
+        self.resolution = 10
+        estimate = shape[0] * shape[1] * bytes_per_cell * request.periods
+        if request.periods == 8 and estimate > MAX_BYTES:
+            # One native SCL and two or three 2x reflectance overviews per date.
+            self.resolution = 20
+            shape = tuple(n // 2 for n in shape)
+            estimate = shape[0] * shape[1] * (14 if request.analysis == "combined" else 10) * request.periods
+        self.cells_per_km2 = (1000 // self.resolution) ** 2
+        if estimate > MAX_BYTES:
             raise Unavailable(
                 "Estimated history exceeds 500 MB. Reduce the square or year range."
             )
         self.inside = geometry_mask(
             [polygon],
             shape,
-            from_origin(self.extent[0], self.extent[3], 10, 10),
+            from_origin(self.extent[0], self.extent[3], self.resolution, self.resolution),
             invert=True,
         )
         self.total = int(self.inside.sum())
         if not self.total:
             raise Unavailable("No grid centres inside this square.")
         self.rows = []
+        self.pending = {}
         self.masks = {}
         self.preview_tiles = {}
         self.reads = Reads()
@@ -147,89 +168,132 @@ class History:
             )
         self.attempts += 1
         year, q = divmod(len(self.rows), 4)
-        start = date(self.request.years[year], 1 + 3 * q, 1)
-        end = (start + timedelta(days=95)).replace(day=1) - timedelta(days=1)
-        middle = start + (end - start) // 2
-        scenes = covering_scenes(self.reads, self.bbox, start, end, self.epsg)
-        groups = group_passes(scenes, start, end)
-
-        def priority(pair):
-            (day, *_), tiles = pair
-            return (
-                max(t["properties"]["eo:cloud_cover"] for t in tiles),
-                abs(day - middle),
-                day,
-                min(t["id"] for t in tiles),
-            )
-
-        rejected = []
-        row = {"year": start.year, "quarter": q + 1, "rejected": rejected, "pixels": 0}
-        best = masks = None
-        ranked = sorted(groups.items(), key=priority)
-        # Within the shortlist, try the closest date first. Full coverage
-        # then proves that no further read can improve the selection.
-        ranked[:2] = sorted(ranked[:2], key=lambda pair: abs(pair[0][0] - middle))
-        for i, ((day, *_), tiles) in enumerate(ranked):
-            candidate = {"day": str(day), "scenes": [t["id"] for t in tiles]}
-            if i >= 2 or len(tiles) > 4:
-                rejected.append(dict(**candidate, reason="screening limit"))
-                continue
-            if row["pixels"] == self.total:
-                rejected.append(
-                    dict(
-                        **candidate,
-                        reason="closer or equal date already has full coverage",
-                    )
-                )
-                continue
-            analysis = self.request.analysis
-            classes, sources, excluded = mosaic(
-                self.reads, tiles, self.epsg, self.extent, self.inside, analysis
-            )
-            valid = classes != 255
-            count = int(valid.sum())
-            score = count, -abs((day - middle).days)
-            if not count and not best and "excluded" not in row:
-                row.update(excluded=excluded, screened_day=str(day))
-            if not count or (best and score <= best):
-                rejected.append(
-                    dict(
-                        **candidate,
-                        pixels=count,
-                        reason="lower priority or no usable pixels",
-                    )
-                )
-                continue
-            if best:
-                rejected.append(
-                    {
-                        "day": row["day"],
-                        "scenes": row["scenes"],
-                        "pixels": row["pixels"],
-                        "reason": "better candidate",
-                    }
-                )
-            if self.request.periods > 4 and year in (0, len(self.request.years) - 1):
-                self.preview_tiles[len(self.rows)] = [t for t in tiles if t["id"] in sources]
-            best = score
-            row.pop("screened_day", None)
-            row.update(
-                day=str(day),
-                scenes=sources, excluded=excluded,
-                pixels=count,
-                **areas(analysis, *(int((classes == code).sum()) for code in (1, 2, 3))),
-            )
-            codes = {"water": (1,), "vegetation": (2,), "combined": (1, 2, 3)}[analysis]
-            masks = (np.packbits(valid), *(np.packbits(classes == code) for code in codes))
-        if masks is not None:
-            self.masks[len(self.rows)] = masks
+        if self.request.periods == 8:
+            if year == 0:
+                first, second = self.sample_pair(q)
+                self.pending[q] = second
+                row = first
+            else:
+                row = self.pending.pop(q)
+        else:
+            row = self.sample_single(year, q)
         self.attempts = 0
         self.rows.append(row)
         return row
 
+    def candidates(self, year, q):
+        start = date(year, 1 + 3 * q, 1)
+        end = (start + timedelta(days=95)).replace(day=1) - timedelta(days=1)
+        middle = start + (end - start) // 2
+        scenes = covering_scenes(self.reads, self.bbox, start, end, self.epsg)
+        options = {}
+        for (day, platform, _), tiles in group_passes(scenes, start, end).items():
+            # Keep distinct tile footprints in a pass, dropping product variants.
+            unique = {}
+            for tile in sorted(tiles, key=lambda t: (t["properties"]["eo:cloud_cover"], t["id"])):
+                grid = tile["assets"]["green"]
+                key = tuple(grid["proj:transform"]), tuple(grid["proj:shape"])
+                unique.setdefault(key, tile)
+            tiles = list(unique.values())
+            # Reprocessed products can also have different datatake IDs.
+            # Keep one whole pass per day, platform and footprint, never mix passes.
+            footprint = day, platform, frozenset(unique)
+            priority = max(t["properties"]["eo:cloud_cover"] for t in tiles), tuple(t["id"] for t in tiles)
+            if footprint not in options or priority < options[footprint]["priority"]:
+                options[footprint] = dict(day=day, tiles=tiles, distance=abs(day - middle).days,
+                                          cloud=priority[0], priority=priority)
+        return sorted(options.values(), key=lambda c: (c["cloud"], c["distance"], c["day"], c["priority"]))
+
+    def screen(self, option):
+        analysis = self.request.analysis
+        classes, sources, excluded = mosaic(
+            self.reads, option["tiles"], self.epsg, self.extent, self.inside, analysis,
+            resolution=self.resolution,
+        )
+        valid = classes != 255
+        option["pixels"] = int(valid.sum())
+        option["excluded"] = excluded
+        option["sources"] = sources
+        option["areas"] = areas(analysis, *(int((classes == code).sum()) for code in (1, 2, 3)),
+                                cells_per_km2=self.cells_per_km2)
+        codes = {"water": (1,), "vegetation": (2,), "combined": (1, 2, 3)}[analysis]
+        option["masks"] = (np.packbits(valid), *(np.packbits(classes == code) for code in codes))
+
+    def record(self, year, q, options, chosen, reason="screening limit"):
+        rejected = []
+        row = dict(year=self.request.years[year], quarter=q + 1, rejected=rejected, pixels=0)
+        for option in options:
+            if option is chosen and option["pixels"]:
+                index = 4 * year + q
+                self.masks[index] = option["masks"]
+                if self.request.periods > 4 and year in (0, len(self.request.years) - 1):
+                    self.preview_tiles[index] = [t for t in option["tiles"] if t["id"] in option["sources"]]
+                row.update(day=str(option["day"]), scenes=option["sources"], pixels=option["pixels"],
+                           excluded=option["excluded"], **option["areas"])
+                continue
+            item = dict(day=str(option["day"]), scenes=[t["id"] for t in option["tiles"]], reason=reason)
+            if "pixels" in option:
+                item.update(pixels=option["pixels"], reason="lower priority or insufficient coverage")
+                if not option["pixels"] and not row["pixels"] and "excluded" not in row:
+                    row.update(excluded=option["excluded"], screened_day=item["day"])
+            rejected.append(item)
+        if row["pixels"]:
+            row.pop("screened_day", None)
+        return row
+
+    def sample_single(self, year, q):
+        options = self.candidates(self.request.years[year], q)
+        best = None
+        for option in sorted(options[:2], key=lambda c: c["distance"]):
+            if len(option["tiles"]) > 4:
+                continue
+            self.screen(option)
+            if best is None or option["pixels"] > best["pixels"]:
+                best = option
+            if best["pixels"] == self.total:
+                break
+        return self.record(year, q, options, best)
+
+    def sample_pair(self, q):
+        sides = [self.candidates(year, q) for year in self.request.years]
+        ranked = []
+        for i, left in enumerate(sides[0]):
+            for j, right in enumerate(sides[1]):
+                if max(len(left["tiles"]), len(right["tiles"])) > 4:
+                    continue
+                rank = pair_rank(left, right)
+                if rank is not None:
+                    ranked.append((rank, i, j))
+        screened = [set(), set()]
+        best, overlap, best_rank = (None, None), -1, None
+        for rank, i, j in sorted(ranked):
+            pair = sides[0][i], sides[1][j]
+            if any(len(seen) >= 2 and index not in seen
+                   for seen, index in zip(screened, (i, j))):
+                continue
+            for seen, index, option in zip(screened, (i, j), pair):
+                if index not in seen:
+                    self.screen(option)
+                    seen.add(index)
+            shared = int(np.bitwise_count(pair[0]["masks"][0] & pair[1]["masks"][0]).sum())
+            if shared > overlap:
+                best, overlap, best_rank = pair, shared, rank
+            if shared * 5 >= self.total * 4:
+                break
+        rows = []
+        for year, options in enumerate(sides):
+            row = self.record(year, q, options, best[year],
+                              "screening limit" if ranked else "no eligible seasonal pair")
+            if best_rank is None:
+                row["gap_reason"] = "No eligible seasonal pair within 15 days and cloud limits."
+            else:
+                row.update(fallback=best_rank[0], days_apart=best_rank[2], cloud=best[year]["cloud"])
+            rows.append(row)
+        return rows
+
     def preview_pair(self, quarter):
         # Two dates of RGB, NIR and quarter-resolution SCL, before tile overlap.
-        if self.reads.downloaded + self.inside.size * 16.5 > MAX_BYTES:
+        if self.reads.downloaded + self.inside.size * (18 if self.resolution == 20 else 16.5) > MAX_BYTES:
             raise Unavailable("The remaining download budget is too small for both previews.")
         stride = (max(self.inside.shape) + 511) // 512
         left, _, _, top = self.extent
@@ -238,11 +302,11 @@ class History:
             self.reads.timeout()
             images.append(mosaic(
                 self.reads, self.preview_tiles[i], self.epsg, self.extent, self.inside,
-                self.request.analysis, preview_stride=stride,
+                self.request.analysis, preview_stride=stride, resolution=self.resolution,
             ))
         return dict(
             images=images, bbox=self.bbox, preview_stride=stride,
-            grid=dict(epsg=self.epsg, transform=[10, 0, left, 0, -10, top], shape=self.inside.shape),
+            grid=dict(epsg=self.epsg, transform=[self.resolution, 0, left, 0, -self.resolution, top], shape=self.inside.shape),
         )
 
     def compare(self):
@@ -287,12 +351,12 @@ class History:
                     if extra:
                         comparisons[i] = areas(analysis, count, *(
                             int(np.bitwise_count(common & mask).sum()) for mask in extra
-                        ))
+                        ), cells_per_km2=self.cells_per_km2)
                         green_totals[year] += comparisons[i]["green_pixels"]
-                    matched[i] = count / 10000
+                    matched[i] = count / self.cells_per_km2
                     totals[year] += count
         means = {
-            year: n / (10000 * len(quarters))
+            year: n / (self.cells_per_km2 * len(quarters))
             for year, n in sorted(totals.items(), key=lambda item: item[1])
         }
         minima = (
@@ -321,7 +385,7 @@ class History:
                     n = int(np.bitwise_count(changed).sum())
                     initial = comparisons[q]["water_pixels"]
                     transitions[q + 1] = dict(
-                        km2=n / 10000, share=n / initial if initial else None,
+                        km2=n / self.cells_per_km2, share=n / initial if initial else None,
                         image=self.transition_preview(common, earlier, changed),
                     )
         largest = max(map(abs, changes.values()), default=0)
@@ -329,12 +393,12 @@ class History:
         return {
             "change": breakdown,
             "frequency": self.frequency() if analysis != "vegetation" and self.masks else None,
-            "excluded_km2": (self.total - pixels) / 10000,
+            "excluded_km2": (self.total - pixels) / self.cells_per_km2,
             "analysis": analysis,
             "green_threshold": GREEN_THRESHOLD if analysis != "water" else None,
             "comparisons": comparisons,
             "green_means": {
-                year: n / (10000 * len(quarters)) for year, n in green_totals.items()
+                year: n / (self.cells_per_km2 * len(quarters)) for year, n in green_totals.items()
             },
             "transitions": transitions,
             "largest_change_quarter": leaders[0] if len(changes) > 1 and len(leaders) == 1 else None,
@@ -387,11 +451,11 @@ class History:
             total = int(self.inside[region].sum())
             zones[name] = dict(
                 shared=shared, total=total,
-                net_km2=(int(gain[region].sum()) - int(loss[region].sum())) / 10000
+                net_km2=(int(gain[region].sum()) - int(loss[region].sum())) / self.cells_per_km2
                 if shared and shared * 5 >= total * 4 else None,
             )
-        return dict(gain_km2=gained / 10000, loss_km2=lost / 10000,
-                    net_km2=(gained - lost) / 10000, zones=zones,
+        return dict(gain_km2=gained / self.cells_per_km2, loss_km2=lost / self.cells_per_km2,
+                    net_km2=(gained - lost) / self.cells_per_km2, zones=zones,
                     relative=(gained - lost) / initial if initial else None)
 
     def frequency(self):
@@ -409,7 +473,7 @@ class History:
             image[views == 0] = (60, 65, 75)
             return png(image)
 
-        return dict(samples=len(self.masks), stride=step,
+        return dict(samples=len(self.masks), stride=step * (self.resolution // 10),
                     counts=b64encode(np.stack((hits, views), axis=-1)).decode(),
                     water=shade(hits / np.maximum(views, 1)),
                     views=shade(views / len(self.masks)))

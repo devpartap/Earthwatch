@@ -261,7 +261,7 @@ async def water_series(selection: HistoryRequest):
                 histories[token] = job
             job.expires = float("inf")
             job.reads.deadline = started + job.remaining
-            yield frame("started", token=token, rows=list(job.rows), total=job.total, epsg=job.epsg)
+            yield frame("started", token=token, rows=list(job.rows), total=job.total, epsg=job.epsg, resolution=job.resolution)
             async for update in workflow.astream({"job": job}, stream_mode="updates"):
                 if "sample" in update:
                     row = update["sample"]["quarter"]

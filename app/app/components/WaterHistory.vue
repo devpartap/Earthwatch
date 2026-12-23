@@ -8,7 +8,7 @@ const emit = defineEmits<{ edit: [] }>()
 const label = props.analysis === 'vegetation' ? 'Green cover' : 'Visible water'
 const indices = props.analysis === 'combined' ? 'NDWI + NDVI' : props.analysis === 'vegetation' ? 'NDVI' : 'NDWI'
 type Comparison = { green_km2: number, unclear_km2: number, water_to_green: number | null }
-type Row = { excluded?: Record<string, number>, screened_day?: string, year: number, quarter: number, day?: string, scenes?: string[], pixels: number, water_km2?: number, green_km2?: number, unclear_km2?: number, water_to_green?: number | null,
+type Row = { gap_reason?: string, days_apart?: number, cloud?: number, fallback?: boolean, excluded?: Record<string, number>, screened_day?: string, year: number, quarter: number, day?: string, scenes?: string[], pixels: number, water_km2?: number, green_km2?: number, unclear_km2?: number, water_to_green?: number | null,
   rejected: { day: string, reason: string, scenes: string[], pixels?: number }[] }
 type Change = { gain_km2: number, loss_km2: number, net_km2: number, relative: number | null,
   zones: Record<string, { shared: number, total: number, net_km2: number | null }> }
@@ -19,7 +19,7 @@ type Result = {
   quarter_pixels: Record<number, number | null>, type: 'complete', analysis: Analysis, green_threshold?: number,
   green_means: Record<string, number>, comparisons: Record<number, Comparison>, transitions: Record<number, { image: string, km2: number, share: number | null }>, means: Record<string, number>, minima: number[], matched: Record<number, number>,
   mean_change_km2: number | null, largest_change_quarter: number | null, quarter_change_km2: Record<number, number>, quarters: number[], common_pixels: number, verified: boolean, citations?: string[] }
-type Frame = { downloaded_bytes?: number } & (Result | { type: 'started', rows: Row[], token: string, total: number, epsg: number }
+type Frame = { downloaded_bytes?: number } & (Result | { type: 'started', rows: Row[], token: string, total: number, epsg: number, resolution?: number }
   | { type: 'quarter', row: Row } | { type: 'error', message: string, retryable?: boolean })
 const { apiBase } = useRuntimeConfig().public
 const rows = ref<Row[]>([])
@@ -27,6 +27,7 @@ const result = ref<Result>()
 const downloaded = ref<number>()
 const total = ref(0)
 const epsg = ref(0)
+const resolution = ref(10)
 const running = ref(false)
 const message = ref('')
 const retryable = ref(true)
@@ -59,6 +60,7 @@ function gapLabel(q: number) {
 function omission(q: number) {
   const pixels = result.value?.quarter_pixels[q]
   const samples = rows.value.filter(row => row.quarter === q)
+  if (samples[0]?.gap_reason) return samples[0].gap_reason
   const worst = samples.sort((a, b) => a.pixels - b.pixels)[0]
   if (pixels == null && !worst?.excluded) return 'No usable observation in ' + samples.filter(row => !row.day).map(row => row.year).join(', ') + '.'
   if (pixels != null && pixels * 5 >= total.value * 4) return 'Including this quarter would reduce shared coverage below 80%.'
@@ -121,6 +123,7 @@ async function run() {
         resume = event.token
         total.value = event.total
         epsg.value = event.epsg
+        resolution.value = event.resolution ?? 10
         rows.value = event.rows
       } else if (event.type === 'quarter') rows.value.push(event.row)
       else if (event.type === 'error') {
@@ -225,6 +228,9 @@ onBeforeUnmount(() => controller?.abort())
           :analysis="analysis" @download="downloaded = $event" @rerun="rerun" />
         <div class="summary" aria-live="polite">
           <template v-if="result.quarters.includes(selected)">
+            <p v-if="detail.samples[0]?.days_apart != null" class="text-xs">
+              Seasonal gap of {{ detail.samples[0].days_apart }} days{{ detail.samples[0].fallback ? ' · Wider date or cloud limits used' : '' }}
+            </p>
             <p v-if="detail.change === 0">{{ label }} was unchanged in area in Q{{ selected }} of {{ years.first_year }} and {{ years.last_year }}.</p>
             <p v-else-if="detail.change != null" class="text-sm text-white">
               <template v-if="selected === result.largest_change_quarter">{{ detail.label }} showed the biggest change.</template>
@@ -291,9 +297,13 @@ onBeforeUnmount(() => controller?.abort())
       <strong class="block mt-4">Method and satellite scenes</strong>
       <p class="text-xs mt-2">Selected square · {{ dimensions }}</p>
       <p v-if="result" class="text-xs">{{ result.common_pixels }} / {{ total }} shared pixels · {{ result.verified ? 'Model finding verified against Python' : 'Python comparison' }} {{ result.citations?.join(' · ') }}</p>
-      <p class="text-xs my-2"><span v-if="analysis !== 'vegetation'">Water · NDWI (B03, B08) &gt; 0. </span><span v-if="analysis !== 'water'">Green · NDVI (B08, B04) &gt; {{ result?.green_threshold ?? 'provisional cutoff' }}. </span>SCL 4–6 · 10 m · EPSG {{ epsg || '…' }}. Seasonal threshold unvalidated. At least 80% shared coverage required.</p>
+      <p class="text-xs my-2"><span v-if="analysis !== 'vegetation'">Water · NDWI (B03, B08) &gt; 0. </span><span v-if="analysis !== 'water'">Green · NDVI (B08, B04) &gt; {{ result?.green_threshold ?? 'provisional cutoff' }}. </span>SCL 4–6 · {{ resolution }} m · EPSG {{ epsg || '…' }}. Seasonal threshold unvalidated. At least 80% shared coverage required.</p>
+      <p v-if="years.quarters === 8" class="text-xs">Pairs favor low, similar tile cloud cover and dates within 7 calendar days across years. If needed, limits widen to 15 days and 25% cloud cover.</p>
+      <p v-if="resolution === 20" class="text-xs">Large square · 20 m reflectance overviews and native 20 m quality masks.</p>
       <details v-for="(row,i) in rows" :key="i" class="py-1 text-xs break-all">
         <summary class="cursor-pointer tabular-nums">{{ row.year }} Q{{ row.quarter }} · {{ row.day || 'Gap' }} · {{ result?.matched[i] != null ? area(result.matched[i]!) + ' matched' : row.pixels + ' usable pixels' }}</summary>
+        <p v-if="row.gap_reason">{{ row.gap_reason }}</p>
+        <p v-if="row.cloud != null">Maximum tile cloud cover {{ row.cloud.toFixed(2) }}% · seasonal gap {{ row.days_apart }} days{{ row.fallback ? ' · Wider limits used' : '' }}</p>
         <p>{{ row.pixels }} / {{ total }} usable · before matching
           <span v-if="row.water_km2 != null"> · {{ area(row.water_km2) }} water</span>
           <span v-if="row.green_km2 != null"> · {{ area(row.green_km2) }} green</span>
@@ -301,7 +311,7 @@ onBeforeUnmount(() => controller?.abort())
         <p v-if="exclusions(row)">Excluded cells on {{ row.day ?? row.screened_day }} · {{ exclusions(row) }}</p>
         <a v-for="scene in row.scenes" :key="scene" class="block text-sky-200 underline" target="_blank" rel="noopener noreferrer"
           :href="'https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/' + encodeURIComponent(scene)">{{ scene }}</a>
-        <details v-if="row.rejected.length"><summary class="cursor-pointer">{{ row.rejected.length }} rejected</summary>
+        <details v-if="row.rejected.length"><summary class="cursor-pointer">{{ row.rejected.length }} other candidates</summary>
           <p v-for="(r,j) in row.rejected" :key="j">{{ r.day }} · {{ r.reason }} · {{ r.pixels ?? 'unscreened' }} · {{ r.scenes.join(', ') }}</p>
         </details>
       </details>

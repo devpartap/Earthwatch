@@ -128,14 +128,14 @@ def classify(nir, scl, inside, green=None, red=None):
     return classes, indices
 
 
-def areas(analysis, water, green, unclear):
+def areas(analysis, water, green, unclear, *, cells_per_km2=10000):
     result = {}
     if analysis != "vegetation":
-        result.update(water_pixels=water, water_km2=water / 10000)
+        result.update(water_pixels=water, water_km2=water / cells_per_km2)
     if analysis != "water":
-        result.update(green_pixels=green, green_km2=green / 10000)
+        result.update(green_pixels=green, green_km2=green / cells_per_km2)
     if analysis == "combined":
-        result.update(unclear_pixels=unclear, unclear_km2=unclear / 10000,
+        result.update(unclear_pixels=unclear, unclear_km2=unclear / cells_per_km2,
                       water_to_green=water / green if green else None)
     return result
 

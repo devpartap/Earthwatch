@@ -219,7 +219,7 @@ def reflectance(values, band, harmonized):
     return result
 
 
-def read_band(reads, scene, key, epsg, extent):
+def read_band(reads, scene, key, epsg, extent, *, resolution=10):
     asset = scene["assets"][key]
     url = asset["href"]
     if not re.fullmatch(r"https://sentinel-cogs\.s3\.us-west-2\.amazonaws\.com/sentinel-s2-l2a-cogs/[\w/.-]+\.tif", url):
@@ -237,18 +237,18 @@ def read_band(reads, scene, key, epsg, extent):
 
     try:
         with rio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
-            values = read_window(opener, key, epsg, extent)
+            values = read_window(opener, key, epsg, extent, resolution)
     finally:
         # Discard partial pixels even if GDAL tolerated the short read.
         for handle in handles:
             if handle.failure is not None:
                 raise handle.failure from None
     if key == "scl":
-        return values.repeat(2, axis=0).repeat(2, axis=1)
+        return values if resolution == 20 else values.repeat(2, axis=0).repeat(2, axis=1)
     return reflectance(values, asset["raster:bands"][0], scene["properties"]["earthsearch:boa_offset_applied"])
 
 
-def read_window(opener, key, epsg, extent):
+def read_window(opener, key, epsg, extent, resolution):
     with rio.open("band.tif", driver="GTiff", opener=opener) as src:
         step = 20 if key in ("scl", "swir16") else 10
         if src.crs != rio.CRS.from_epsg(epsg) or src.res != (step, step):
@@ -257,4 +257,9 @@ def read_window(opener, key, epsg, extent):
         if (src.window_bounds(window) != extent or min(window.col_off, window.row_off) < 0
                 or window.col_off + window.width > src.width or window.row_off + window.height > src.height):
             raise OSError("Misaligned window")
+        if resolution == 20 and step == 10:
+            if 2 not in src.overviews(1):
+                raise Unavailable("Missing 20 m overview. Choose a smaller square.")
+            shape = (int(window.height) // 2, int(window.width) // 2)
+            return src.read(1, window=window, out_shape=shape)
         return src.read(1, window=window)
