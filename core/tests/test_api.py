@@ -44,6 +44,7 @@ def events(question):
         assert response.json()["type"] == "unsupported"
         return [response.json()]
     assert response.headers["content-type"].startswith("text/event-stream")
+    assert "content-encoding" not in response.headers
     frames = [json.loads(line[5:]) for line in response.iter_lines() if line.startswith("data:")]
     scope, location, end = frames
     assert scope["type"] == "scope_checked"
@@ -74,6 +75,7 @@ def test_globe_preview(model, question):
     model.ainvoke.assert_awaited_once()
     assert model.ainvoke.await_args.args[0][-1] == ("human", question)
     assert scope["type"] == "scope_checked"
+    assert scope["objective"] == "minimum_annual_visible_water_area"
     assert (scope["first_year"], scope["last_year"], scope["quarters"]) == (2021, 2025, 20)
     assert target == dict(type="location_resolved", name="Dal Lake, Srinagar",
                           latitude=34.09722, longitude=74.86278)

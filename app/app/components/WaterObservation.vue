@@ -72,7 +72,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <WaterPanel ref="report" :processing="pending" :map="map" :square="square" :name="name">
+  <WaterPanel v-model:hectares="hectares" :bytes="result?.downloaded_bytes" ref="report" :processing="pending" :map="map" :square="square" :name="name">
     <template #subtitle>
       {{ result ? formatDay(result.acquired) + ' · ' + (visible && opacity ? layers[layer] : 'Overlay hidden') : pending ? 'Measuring cover…' : error ? 'Observation unavailable' : 'Single observation' }}
     </template>
@@ -81,12 +81,8 @@ onMounted(() => {
       <p v-for="(text, i) in archive" :key="i" class="mt-2">{{ text }}</p>
     </details>
     <p class="bubble">{{ currentQuestion }}</p>
-    <p class="text-xs text-teal-200 mb-2 font-semibold">EarthWatch</p>
     <div v-if="result" class="reveal">
-      <div class="reading" role="status">
-        <div class="flex justify-end mb-2">
-          <button class="chip" @click="hectares = !hectares">Show {{ hectares ? 'km²' : 'hectares' }}</button>
-        </div>
+      <div role="status">
         <div class="grid gap-2" :class="{ 'grid-cols-2': analysis === 'combined' }">
           <div v-if="result.water_km2 != null" class="text-sky-200">Candidate water
             <p class="text-xl font-medium text-white">{{ area(result.water_km2!) }}</p>
@@ -98,7 +94,6 @@ onMounted(() => {
           </div>
         </div>
         <p v-if="analysis === 'combined'" class="mt-2">Water / green · {{ result.water_to_green?.toPrecision(3) ?? 'No green cover' }} · {{ area(result.unclear_km2!) }} unclear</p>
-        <p v-if="result.green_threshold != null">Provisional NDVI &gt; {{ result.green_threshold }} · Greenness alone cannot identify forests or plant health.</p>
         <div class="track"><div :style="{ width: result.coverage * 100 + '%' }" /></div>
         <div class="flex justify-between gap-1 flex-wrap">
           <span>{{ percent.format(result.coverage) }} usable</span>
@@ -143,12 +138,6 @@ onMounted(() => {
       </div>
       <p v-if="status === 'loading'" role="status">Aligning imagery…</p>
       <p v-if="status === 'failed'" role="alert">Overlay unavailable. Download the PNG to inspect it.</p>
-      <MapDownload :bytes="result.downloaded_bytes" />
-      <p v-if="result.preview_stride > 1">Preview sampled every {{ result.preview_stride }} pixels. Counts use the full grid.</p>
-    </div>
-    <div class="summary">
-      <div class="flex flex-wrap justify-between gap-1"><span>Selected square</span><strong>{{ dimensions }}</strong></div>
-      <div class="flex justify-between"><span>Sentinel-2{{ result?.scene_id.match(/^S2([A-Z])_/)?.[1] }} L2A{{ pending ? ' archive' : '' }}</span><strong>{{ result?.grid.transform[0] ?? 10 }} m grid</strong></div>
     </div>
     <form v-if="!result || editingDate" @submit.prevent="submitDate">
       <label v-if="!pending && (editingDate || day)" class="block text-sm">Observation date · UTC
@@ -158,7 +147,7 @@ onMounted(() => {
         {{ error }}
         <div v-if="nearby.length" class="flex flex-wrap items-center gap-2 mt-2 text-white">
           Try a nearby acquisition
-          <button v-for="value in nearby" :key="value" type="button" class="chip" @click="day = value">{{ formatDay(value) }}</button>
+          <button v-for="value in nearby" :key="value" type="button" class="action" @click="day = value">{{ formatDay(value) }}</button>
         </div>
       </div>
       <div v-if="pending" role="status" class="acquisition reveal">
@@ -171,17 +160,22 @@ onMounted(() => {
         </dl>
       </div>
       <div v-else class="flex gap-2 mt-3">
-        <button class="btn btn-primary rounded-full flex-1 h-11" :disabled="thinking">{{ day ? 'Measure cover' : error ? 'Retry recent search' : 'Find a clear view' }}</button>
-        <button v-if="!day && !editingDate" class="chip" type="button" :disabled="thinking" @click="changeDate">Choose date</button>
-        <button v-if="day" class="chip" type="button" :disabled="thinking" @click="day = ''; submitDate()">Last 3 months</button>
+        <button class="btn btn-primary rounded-lg flex-1 h-11" :disabled="thinking">{{ day ? 'Measure cover' : error ? 'Retry recent search' : 'Find a clear view' }}</button>
+        <button v-if="!day && !editingDate" class="action" type="button" :disabled="thinking" @click="changeDate">Choose date</button>
+        <button v-if="day" class="action" type="button" :disabled="thinking" @click="day = ''; submitDate()">Last 3 months</button>
       </div>
     </form>
     <div v-if="result && !editingDate" class="text-[#c3c7cb] leading-relaxed">
       <p v-if="result.coverage < 0.5" class="mb-2 text-amber-100">Most of this square is unknown. This is a partial view.</p>
-      <p class="mb-2">{{ selectionReason }}</p>
-      <p>The square can include nearby features or miss parts of the named place. <template v-if="analysis !== 'vegetation'">Vegetation can hide water. </template>Excluded pixels are unknown.</p>
-      <details class="mt-2">
-        <summary class="py-2 cursor-pointer text-white font-medium">Technical details</summary>
+      <details class="report-info">
+        <summary class="report-toggle">Info</summary>
+        <p>Selected square · {{ dimensions }}</p>
+        <p>Sentinel-2{{ result.scene_id.match(/^S2([A-Z])_/)?.[1] }} L2A · {{ result.grid.transform[0] }} m grid</p>
+        <p>{{ selectionReason }}</p>
+        <p v-if="result.preview_stride > 1">Preview sampled every {{ result.preview_stride }} pixels. Counts use the full grid.</p>
+        <p>The square can include nearby features or miss parts of the named place. <template v-if="analysis !== 'vegetation'">Vegetation can hide water. </template>Excluded pixels are unknown.</p>
+        <p v-if="analysis !== 'water'">Greenness alone cannot identify forests or plant health.</p>
+        <strong class="block mt-4 mb-2">Technical details</strong>
         <div class="grid gap-2 reveal">
           <p>{{ result.acquired }}<br><a class="underline text-sky-200" :href="result.source" target="_blank" rel="noopener noreferrer">{{ result.scene_id }} ↗</a></p>
           <p>{{ result.method }}</p>
@@ -193,15 +187,15 @@ onMounted(() => {
           <p>{{ result.usable_pixels.toLocaleString() }} usable ({{ area(result.usable_km2!) }}) · {{ result.square_pixels.toLocaleString() }} in the square.</p>
           <p>EPSG:{{ result.grid.epsg }} · {{ result.grid.shape.join(' × ') }} pixels</p>
           <p>{{ result.attribution }}</p>
+          <p v-if="credits">{{ credits }}</p>
         </div>
       </details>
     </div>
     <div class="flex gap-2 mt-3 justify-between">
-      <button v-if="result" class="chip flex-1" :disabled="thinking" :aria-expanded="editingDate" @click="changeDate">{{ editingDate ? 'Cancel' : 'Change date' }}</button>
-      <button class="chip" @click="chat.remember(result); emit('edit')">Edit area</button>
-      <button class="chip" @click="chat.clear(); emit('reset')">Reset</button>
+      <button v-if="result" class="action flex-1" :disabled="thinking" :aria-expanded="editingDate" @click="changeDate">{{ editingDate ? 'Cancel' : 'Change date' }}</button>
+      <button class="action" @click="chat.clear(); emit('reset')">Reset</button>
+      <button class="edit-area" @click="chat.remember(result); emit('edit')">Edit area</button>
     </div>
-    <p v-if="credits" class="mt-3 text-neutral">{{ credits }}</p>
     <div role="log" aria-label="Follow-ups" class="text-sm">
       <p v-for="(text, i) in turns" :key="i" :class="i % 2 ? 'leading-relaxed' : 'bubble'">{{ text }}</p>
       <p v-if="thinking" role="status" class="text-teal-200">Checking your question…</p>

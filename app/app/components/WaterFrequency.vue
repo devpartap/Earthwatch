@@ -30,8 +30,8 @@ function inspect(event: MouseEvent | KeyboardEvent) {
 </script>
 
 <template>
-  <details class="summary">
-    <summary class="cursor-pointer text-sm text-sky-200">Water frequency · {{ data.samples }} observations</summary>
+  <details>
+    <summary class="report-toggle">Water frequency · {{ data.samples }} observations</summary>
     <div class="layers" role="group" aria-label="Frequency map">
       <button :aria-pressed="mode === 'water'" @click="mode = 'water'">Water frequency</button>
       <button :aria-pressed="mode === 'views'" @click="mode = 'views'">Usable views</button>

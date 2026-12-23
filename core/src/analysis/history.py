@@ -233,7 +233,7 @@ class History:
                         "reason": "better candidate",
                     }
                 )
-            if self.request.endpoints_only:
+            if self.request.periods > 4 and year in (0, len(self.request.years) - 1):
                 self.preview_tiles[len(self.rows)] = [t for t in tiles if t["id"] in sources]
             best = score
             row.pop("screened_day", None)
@@ -258,7 +258,7 @@ class History:
         stride = (max(self.inside.shape) + 511) // 512
         left, _, _, top = self.extent
         images = []
-        for i in (quarter - 1, quarter + 3):
+        for i in (quarter - 1, self.request.periods - 4 + quarter - 1):
             self.reads.timeout()
             images.append(mosaic(
                 self.reads, self.preview_tiles[i], self.epsg, self.extent, self.inside,

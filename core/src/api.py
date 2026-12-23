@@ -14,6 +14,7 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -36,6 +37,7 @@ def configure_logging() -> logging.Logger:
 
 logger = configure_logging()
 app = FastAPI(title="EarthWatch")
+app.add_middleware(GZipMiddleware, minimum_size=512, compresslevel=3)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
@@ -283,7 +285,7 @@ async def pair_preview(request: PairPreview):
         return JSONResponse({"message": "This report is no longer on the server. Rerun it to load new imagery."}, 410)
     if job.expires == float("inf"):
         return JSONResponse({"message": "The server is still processing this report. Retry shortly."}, 409)
-    if not job.request.endpoints_only or not job.result or request.quarter not in job.result["quarters"]:
+    if job.request.first_year == job.request.last_year or not job.result or request.quarter not in job.result["quarters"]:
         return JSONResponse({"message": "Choose a matched quarter from a year pair."}, 422)
     if not observation_slots.acquire(blocking=False):
         return JSONResponse({"message": "Two investigations are running. Retry shortly."}, 429)

@@ -43,7 +43,7 @@ Send a question (1–500 trimmed characters) and optionally `"include_region": t
 
 | Type | Meaning |
 | --- | --- |
-| `scope_checked` | Metric and `analysis` with `observation` (recent or YYYY-MM-DD) for single views, or inclusive first_year, last_year and quarters for annual previews |
+| `scope_checked` | Metric and `analysis` with `observation` (recent or YYYY-MM-DD) for single views, or objective, inclusive first_year, last_year and quarters for annual previews |
 | `location_resolved` | Camera target with name, latitude and longitude in decimal degrees. Nominatim results also have `attribution` and `cached` |
 | `region_suggested` | Only when requested. Editable square with centre, edge length and bounds |
 | `preview_complete` | Terminal message explaining the limits of this preview |

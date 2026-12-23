@@ -2,7 +2,8 @@
 import type { Map as LibreMap } from 'maplibre-gl'
 import type { Square } from '../utils/square'
 
-const { map, square, name, processing } = defineProps<{ map: LibreMap, square: Square, name: string, processing: boolean }>()
+const { map, square, name, processing, bytes } = defineProps<{ map: LibreMap, square: Square, name: string, processing: boolean, bytes?: number }>()
+const hectares = defineModel<boolean>('hectares', { required: true })
 const collapsed = ref(false)
 const panel = useTemplateRef('panel')
 const body = useTemplateRef('body')
@@ -45,13 +46,18 @@ onBeforeUnmount(() => { map.off('resize', frame) })
 
 <template>
   <section ref="panel" class="observation" :class="{ processing }" aria-label="Satellite report">
-    <div class="flex items-center gap-2 px-4 py-3">
+    <div class="flex items-center gap-1 px-4 pt-3 pb-1">
       <button class="flex-1 min-w-0 text-left" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
         <span class="block truncate text-base font-semibold" :title="name">{{ name }}</span>
         <span class="block text-xs text-neutral mt-0.5">
           <slot name="subtitle" />
+          <span v-if="bytes != null" class="whitespace-nowrap" :title="'Sentinel-2 imagery and catalogue · ' + bytes.toLocaleString() + ' bytes downloaded'">
+            · ↓ {{ (bytes / 1e6).toFixed(2) }} MB
+          </span>
         </span>
       </button>
+      <button v-if="bytes != null && !processing" class="action" :aria-label="hectares ? 'Show square kilometres' : 'Show hectares'"
+        :title="hectares ? 'Show square kilometres' : 'Show hectares'" @click="hectares = !hectares">{{ hectares ? 'ha' : 'km²' }} ⇄</button>
       <button class="tool" aria-label="Fit selected area" title="Fit selected area" @click="frame">
         <svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><circle cx="12" cy="12" r="3"/></svg>
       </button>
@@ -59,7 +65,7 @@ onBeforeUnmount(() => { map.off('resize', frame) })
         <svg viewBox="0 0 24 24" :class="{ 'rotate-180': collapsed }"><path d="m6 9 6 6 6-6"/></svg>
       </button>
     </div>
-    <div v-show="!collapsed" ref="body" class="overflow-y-auto overscroll-contain px-4 pb-4">
+    <div v-show="!collapsed" ref="body" class="overflow-y-auto overscroll-contain px-4 py-4">
       <slot />
     </div>
   </section>
@@ -85,35 +91,38 @@ main.active .composer:has(.observation) {
 .observation {
   width: 100%; max-height: calc(100dvh - 195px); min-height: 0;
   display: flex; flex-direction: column;
-  font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums;
-  color: #fafafa; background: rgb(10 12 15 / 93%); backdrop-filter: blur(22px);
+  font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums;
+  color: #fafafa; background: rgb(12 14 16 / 97%); backdrop-filter: blur(22px);
   border: 1px solid #ffffff30; border-radius: 24px; box-shadow: 0 12px 48px #0005;
   animation: observation-in .34s cubic-bezier(.2,.8,.2,1); overflow-wrap: anywhere;
   scrollbar-width: thin; scrollbar-color: #fff3 transparent;
 }
 .observation button:enabled, .observation input:enabled { cursor: pointer; }
-.observation .tool, .observation .chip {
-  display: grid; place-items: center; border-radius: 99px; background: #ffffff0d;
-  border: 1px solid #ffffff19; min-height: 40px; padding: 0 12px; transition: background .16s;
+.observation .tool, .observation .action {
+  display: grid; place-items: center; min-height: 36px; min-width: 36px; background: transparent;
 }
-.observation .tool { width: 40px; flex: none; padding: 0; }
-.observation :is(.chip,.tool):hover { background: #fff2; }
+.observation .action { color: #bce8df; white-space: nowrap; }
+.observation :is(.action,.tool):hover { color: white; background: #ffffff10; }
 .observation svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; fill: none; transition: transform .25s; }
-.observation .summary { display: grid; gap: 6px; padding: 12px 0; margin: 8px 0 12px; border-block: 1px solid #fff2; color: #bfc5c9; }
+.observation .summary { display: grid; gap: 6px; margin: 14px 0 0; color: #bfc5c9; }
 .observation strong { color: white; font-weight: 500; }
 .observation input[type=date] { display: block; width: 100%; min-width: 0; padding: 10px 14px; margin-top: 8px; color-scheme: dark; background: #ffffff0d; border-radius: 14px; border: 1px solid #fff3; font-size: 16px; }
-.observation .acquisition { padding: 0 0 10px; border-bottom: 1px solid #fff2; }
+.observation .report-info { color: #bfc5c9; line-height: 1.6; }
+.observation .report-toggle { cursor: pointer; color: #bae6fd; padding: 9px 0; font-size: 14px; line-height: 20px; }
+.observation .edit-area { display: block; margin-left: auto; padding: 0 14px; min-height: 36px; border: 1px solid #ffffff38; border-radius: 8px; background: #ffffff0a; }
+.observation .edit-area:hover { background: #ffffff18; }
+.observation .report-info > p { margin-bottom: 8px; }
 .spectral-bands { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; margin-top: 12px; }
 .spectral-bands dt { color: #bfc5c9; }
 .spectral-bands dd { margin: 0; }
 .observation .reveal { animation: reveal .28s ease-out; }
-.observation .reading { background: linear-gradient(115deg,#123437,#141f27); border: 1px solid #7fffd526; padding: 13px 16px; border-radius: 16px; color: #9bf5dd; }
 .observation .track { height: 4px; border-radius: 5px; background: #ffe6b7; margin: 12px 0 6px; overflow: hidden; }
 .observation .track div { height: 100%; background: #7fffd5; }
-.observation .layers { display: flex; gap: 2px; padding: 4px; border-radius: 99px; background: #fff1; margin: 14px 0 10px; }
-.observation .layers.extended { display: grid; grid-template-columns: repeat(3, 1fr); border-radius: 18px; }
-.observation .layers button { flex: 1; border-radius: inherit; min-height: 40px; font-weight: 550; transition: background .2s, color .2s; }
-.observation .layers [aria-pressed=true] { background: white; color: #080808; }
+.observation .layers { display: flex; gap: 4px; margin: 8px 0; }
+.observation .layers.extended { display: grid; grid-template-columns: repeat(3, 1fr); }
+.observation .layers button { flex: 1; min-height: 40px; color: #bbc4ca; border-bottom: 2px solid transparent; }
+.observation .layers button:hover { color: white; }
+.observation .layers [aria-pressed=true] { color: #9bf5dd; border-color: currentColor; }
 .observation .legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; margin-bottom: 8px; font-size: 11px; }
 .legend i { width: 11px; height: 11px; background: #3c414b; border-radius: 3px; margin-left: 6px; }
 .legend .rgb { width: 30px; background: linear-gradient(90deg,#ff7169 33%,#77dba0 33% 66%,#60a5fa 66%); }
@@ -125,7 +134,6 @@ main.active .composer:has(.observation) {
   .observation { max-height: 43dvh; }
   @media (max-height: 740px) {
     .observation.processing { max-height: 31dvh; }
-    .observation.processing .summary { display: none; }
     .observation.processing .bubble { margin-bottom: 6px; padding: 5px 10px; }
   }
 }

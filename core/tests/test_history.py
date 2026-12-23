@@ -300,8 +300,9 @@ def test_cloud_exclusions_after_overlap(monkeypatch):
 
 
 @pytest.mark.parametrize("analysis", ["vegetation", "water", "combined"])
-def test_pair_preview(monkeypatch, analysis):
-    job = history.History(history.WaterSeries(**args, endpoints_only=True, analysis=analysis))
+@pytest.mark.parametrize("pair", [True, False])
+def test_pair_preview(monkeypatch, analysis, pair):
+    job = history.History(history.WaterSeries(**(args | {"last_year": 2024}), endpoints_only=pair, analysis=analysis))
     job.expires = api.monotonic() + 60
     job.result = {"quarters": [2]}
     token = "a" * 32
@@ -309,7 +310,7 @@ def test_pair_preview(monkeypatch, analysis):
     path = "/api/v1/water-series/preview"
     assert client.post(path, json=dict(token=token, quarter=3)).status_code == 422
     left, _, _, top = job.extent
-    for i in (1, 5):
+    for i in (1, 5 if pair else 13):
         scene = tile("", left, str(i))
         scene["assets"]["green"]["proj:transform"][5] = top
         job.preview_tiles[i] = [scene]
@@ -330,7 +331,10 @@ def test_pair_preview(monkeypatch, analysis):
     assert first["ndvi"] != last["ndvi"]
     assert first["mask"].startswith("data:image/png;base64,")
     assert ("ndwi" in first) == (analysis != "vegetation")
+    assert response.headers["content-encoding"] == "gzip"
+    assert int(response.headers["content-length"]) < len(response.content)
     job.request.endpoints_only = False
+    job.request.last_year = job.request.first_year
     assert client.post(path, json=dict(token=token, quarter=2)).status_code == 422
 
 

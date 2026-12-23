@@ -2,6 +2,7 @@ const log = logger.withTag('preflight')
 
 export type Analysis = 'water' | 'vegetation' | 'combined'
 export interface Period {
+  objective: 'minimum_annual_visible_water_area' | 'visible_water_area' | 'green_cover' | 'water_and_vegetation'
   first_year: number
   last_year: number
   endpoints_only: boolean

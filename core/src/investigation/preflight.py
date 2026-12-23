@@ -30,6 +30,7 @@ class Scope(BaseModel):
     type: Literal["scope_checked"] = "scope_checked"
     metric: str
     analysis: Analysis
+    objective: Literal["minimum_annual_visible_water_area", "visible_water_area", "green_cover", "water_and_vegetation"]
     first_year: int
     last_year: int
     quarters: int
@@ -141,12 +142,12 @@ def reject(message: str, status: int = 422) -> Rejection:
 
 REASONS = {
     "ambiguous_place": "Please name one place and include its city or state.",
-    "water_level_or_volume": "EarthWatch measures visible water area. Water depth, level "
-                             "and volume cannot be determined from that area alone.",
+    "water_level_or_volume": "Satellite images show how much surface water is visible. To estimate depth, level "
+                             "or volume, I’d need other measurements. Try asking how the visible area changed.",
     "cause_or_drought": "Visible water area alone cannot establish drought or explain "
                         "why a lake changed. Try asking which year had the least visible water.",
-    "unsupported": "EarthWatch currently compares annual visible water area or green vegetation cover. "
-                   "Try asking which year Dal Lake was at its smallest.",
+    "unsupported": "I can measure visible water and green cover in one square, or compare annual visible water "
+                   "and vegetation estimates. Try asking how green Delhi was in 2024.",
 }
 
 
@@ -451,7 +452,7 @@ personal details and street addresses."""
         return reject("No Sentinel-2 scenes at this map point for " + ", ".join(gaps)
                       + ". Please choose a different period.")
     metric = "Annual mean visible open-water area" if analysis == "water" else f"Annual {metric}"
-    return Scope(first_year=intent.first_year, last_year=intent.last_year, quarters=quarters,
+    return Scope(objective=intent.objective, first_year=intent.first_year, last_year=intent.last_year, quarters=quarters,
                  metric=metric, analysis=analysis, endpoints_only=endpoints_only), target
 
 

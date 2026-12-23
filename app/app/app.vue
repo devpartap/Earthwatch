@@ -66,7 +66,7 @@ function submit() {
     <section class="composer absolute">
       <div class="preview-stack absolute bottom-full w-full mb-3 flex flex-col gap-2 max-h-[75dvh]">
         <div v-if="submitted" class="conversation text-sm" role="log" aria-label="Preview">
-          <p class="truncate text-neutral" :title="submitted">{{ submitted }}</p>
+          <p class="text-neutral mb-2">{{ submitted }}</p>
           <p v-if="scope?.observation">{{ scope.metric }} · {{ scope.observation === 'recent' ? 'Last three months' : scope.observation }}</p>
           <p v-else-if="scope?.first_year != null">Proposed analysis · {{ scope.metric }} · {{ periodLabel(scope) }} ({{ scope.quarters }} quarters)</p>
           <template v-if="target">
@@ -74,7 +74,7 @@ function submit() {
             <p v-if="target.attribution" class="text-xs text-neutral">{{ target.attribution }}</p>
             <p v-if="mapStatus" class="text-xs">{{ mapStatus }}</p>
           </template>
-          <p v-if="reply">{{ reply }}</p>
+          <p v-if="reply" class="leading-relaxed">{{ reply }}</p>
           <p v-else-if="pending && target && !region && !mapStatus" class="text-sky-200">Finding the area to analyze…</p>
           <p v-else-if="pending && !target" class="motion-safe:animate-pulse">Checking location and satellite coverage…</p>
         </div>

@@ -7,6 +7,7 @@ type Pair = Pick<Observation, 'bbox' | 'grid' | 'preview_stride'> & { images: Ob
 const props = defineProps<{ map: LibreMap, token: string, quarter: number, days: string[], analysis: Analysis }>()
 const emit = defineEmits<{ download: [number], rerun: [] }>()
 const { apiBase } = useRuntimeConfig().public
+const box = inject<Ref<{ x: number, y: number, w: number, h: number }>>('regionRect')!
 const cache = new Map<number, Pair>()
 const controller = new AbortController()
 const cached = ref(false)
@@ -44,12 +45,15 @@ async function load() {
       const data = await response.json()
       if (data.downloaded_bytes != null) emit('download', data.downloaded_bytes)
       expired.value = response.status === 410
-      if (!response.ok) { error.value = data.message || 'Imagery unavailable.'; return }
+      if (!response.ok) {
+        if (props.quarter === q) error.value = data.message || 'Imagery unavailable.'
+        return
+      }
       cache.set(q, data)
     }
     if (!controller.signal.aborted && q === props.quarter) pair.value = cache.get(q)
   } catch {
-    error.value = 'Could not load imagery.'
+    if (props.quarter === q) error.value = 'Could not load imagery.'
   } finally {
     busy.value = false
     if (q !== props.quarter) load()
@@ -82,24 +86,28 @@ watch([pair, layer], async ([data, key], _, cleanup) => {
 </script>
 
 <template>
-  <section class="mt-3 border-t border-white/15 pt-3">
-    <h3 class="text-sm font-semibold">Map comparison · Q{{ quarter }}</h3>
-    <p v-if="!days.length" class="mt-2">Select a matched quarter to compare imagery.</p>
-    <template v-else>
-      <p v-if="busy" role="status">Loading Q{{ quarter }} imagery…</p>
-      <p v-else-if="error" role="alert">{{ error }} <button v-if="expired" class="underline" @click="emit('rerun')">Rerun report</button>
+  <section class="mt-4">
+    <template v-if="days.length">
+      <div class="flex items-center justify-between">
+        <strong>Map · Q{{ quarter }}</strong>
+        <span v-if="!error && !pictures.length" role="status" class="text-teal-200">Loading preview…</span>
+        <span v-else-if="cached && pair" class="text-neutral">Cached preview</span>
+      </div>
+      <p v-if="error" role="alert">{{ error }} <button v-if="expired" class="underline" @click="emit('rerun')">Rerun report</button>
         <button v-else class="underline" @click="load">Retry</button></p>
-      <template v-else-if="pair">
-        <div class="flex gap-1 my-2">
-          <button v-for="key in layers" :key="key" class="chip" :aria-pressed="layer === key" @click="layer = key">{{ key === 'mask' ? 'Mask' : key.toUpperCase() }}</button>
+      <template v-else>
+        <div class="layers" role="group" aria-label="Comparison layer">
+          <button v-for="key in layers" :key="key" :aria-pressed="layer === key" @click="layer = key">{{ key === 'mask' ? 'Mask' : key === 'rgb' ? 'True colour' : key.toUpperCase() }}</button>
         </div>
-        <p>{{ days[0] }} left · {{ days[1] }} right{{ cached ? ' · cached' : '' }}</p>
-        <p>Drag the divider or use the arrow keys. Grey shows unavailable pixels. Dates show their own usable areas.</p>
         <p v-if="layer === 'mask'">Cream is other cover. <span v-if="analysis !== 'water'">Green marks vegetation. </span><span v-if="analysis !== 'vegetation'">Blue marks water. </span><span v-if="analysis === 'combined'">Orange marks uncertain cover.</span></p>
         <p v-else-if="layer !== 'rgb'">Brown −1 · cream 0 · {{ layer === 'ndvi' ? 'green' : 'blue' }} +1</p>
       </template>
     </template>
     <Teleport :to="map.getCanvasContainer()">
+      <div v-if="days.length && !error && !pictures.length" class="preview-loading" role="status"
+        :style="{ left: box.x + box.w / 2 + 'px', top: box.y + box.h / 2 + 'px' }">
+        <span class="loading loading-spinner loading-xs" /> Loading Q{{ quarter }} preview…
+      </div>
       <div v-if="pictures.length && pair" class="pair" :style="{ ...position, '--split': split + '%' }">
         <img v-for="(src,i) in pictures" :key="i" :src="src" :alt="days[i] + ' ' + layer"
           :style="i ? { clipPath: 'inset(0 0 0 ' + split + '%)' } : {}">
@@ -114,7 +122,7 @@ watch([pair, layer], async ([data, key], _, cleanup) => {
 </template>
 
 <style scoped>
-.chip[aria-pressed=true] { background: #afffe2; color: #102722; }
+.preview-loading { position: absolute; translate: -50% -50%; padding: 9px 14px; display: flex; align-items: center; gap: 8px; white-space: nowrap; background: #101214ed; color: white; border-radius: 6px; pointer-events: none; }
 .pair { position: absolute; pointer-events: none; box-shadow: 0 0 0 1px #fff8; }
 .stamp { position: absolute; top: 8px; padding: 4px 8px; background: #0c161cdb; border-radius: 6px; color: white; font: 500 12px/16px system-ui; }
 .pair img, .pair input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; }
