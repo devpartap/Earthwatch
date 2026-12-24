@@ -8,6 +8,7 @@ export default defineNuxtConfig({
   devtools: { enabled: false },
   experimental: { externalVue: !firebase },
   nitro: {
+    prerender: { routes: firebase ? ['/robots.txt'] : [] },
     firebase: {
       gen: 2,
       nodeVersion: '22',
