@@ -24,6 +24,6 @@ Anonymous investigations live in IndexedDB in the current browser profile. Histo
 
 ## Hosting
 
-Start with a static Nuxt build and a local FastAPI service. Evaluate Cloud Run for the API, Cloud Run Jobs for bounded processing and a free allowance such as Cloudflare R2 for evidence. Choose hosted components only after measuring usage. Treat remote container disk as disposable.
+Use local Nuxt and FastAPI for development. [Firebase Hosting and Nitro](../app/README.md#firebase-deployment) serve the showcase in earthwatch-61f71. The public Gen 2 function in Mumbai authenticates to the [private Cloud Run API](../core/README.md#cloud-run-api) with its runtime identity. Long API streams go directly to the function. Evaluate Cloud Run Jobs for bounded processing and a free allowance such as Cloudflare R2 for evidence. Choose hosted components only after measuring usage. Treat remote container disk as disposable.
 
 Keep service credentials server-side, scope storage access per role and restrict public traffic by session and global quotas. Set instance caps, timeouts and daily usage ceilings. Disable new remote work when allowances run out. Budget alerts alone cannot cap spending. Document project, region, costs, rollback and teardown before deployment.

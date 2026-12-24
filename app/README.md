@@ -67,3 +67,26 @@ For annual questions confirm the square, then read the annual summary and quarte
 ## Search and sharing
 
 Set `NUXT_PUBLIC_SITE_URL` to the public HTTPS origin of the frontend in the Node server environment. Canonical links, social previews, `/robots.txt` and `/sitemap.xml` use this origin. Without it the server uses the request origin, which can be internal behind a proxy. For static hosting set both public variables before running `pnpm generate`. Check the sitemap on the deployed domain before submitting it to search engines.
+
+## Firebase deployment
+
+Install dependencies with pnpm, sign in with the Firebase CLI and run
+`pnpm run deploy` from `app/`. This targets [earthwatch-61f71](https://earthwatch-61f71.web.app)
+and deploys Hosting and the Node 22 Gen 2 function `server` in Mumbai.
+Keep local NUXT_PUBLIC overrides unset for deployment.
+Vue is bundled because Firebase excludes node_modules from uploads.
+The script moves the trimmed Functions SDK out of Nitro's output so the CLI
+discovers the function through the complete SDK installed by pnpm.
+
+Hosting caches hashed assets and rewrites page requests to Nitro.
+For long requests the browser calls the function URL directly. Its public
+POST routes use the earthwatch-web service account to invoke the private
+earthwatch-core service in asia-south1. Grant that identity roles/run.invoker
+on that service only. No service account key is required.
+
+The function scales to zero with a two-instance maximum. Requests, builds,
+artifact storage, outbound traffic and upstream API usage can incur charges.
+The Mumbai Functions artifact repository has a seven-day cleanup policy.
+The public routes allow anonymous use and CORS does not enforce a spending cap.
+To roll back both components, redeploy a known good commit. For teardown,
+disable Hosting, delete the server function and revoke its Cloud Run invoker grant.
