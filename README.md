@@ -46,7 +46,7 @@ See [API docs](http://127.0.0.1:8000/docs). Set `GOOGLE_API_KEY` in `core/.env` 
 
 ### [Nuxt frontend](app/README.md)
 
-[Hosted showcase](https://earthwatch-61f71.web.app) · [Firebase deployment and rollback](app/README.md#firebase-deployment)
+[EarthWatch](https://earthwatch.site) · [Firebase URL](https://earthwatch-61f71.web.app) · [Firebase deployment and rollback](app/README.md#firebase-deployment)
 
 ```sh
 cd app

@@ -1,7 +1,7 @@
 import tailwindcss from '@tailwindcss/vite'
 
 const firebase = process.env.NITRO_PRESET === 'firebase'
-const site = 'https://earthwatch-61f71.web.app'
+const site = 'https://earthwatch.site'
 
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
@@ -16,7 +16,7 @@ export default defineNuxtConfig({
         serviceAccount: 'earthwatch-web@earthwatch-61f71.iam.gserviceaccount.com',
         maxInstances: 2,
         timeoutSeconds: 900,
-        cors: [site, 'https://earthwatch-61f71.firebaseapp.com'],
+        cors: [site, 'https://earthwatch-61f71.web.app', 'https://earthwatch-61f71.firebaseapp.com'],
       },
     },
   },

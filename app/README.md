@@ -73,6 +73,7 @@ Set `NUXT_PUBLIC_SITE_URL` to the public HTTPS origin of the frontend in the Nod
 Install dependencies with pnpm, sign in with the Firebase CLI and run
 `pnpm run deploy` from `app/`. This targets [earthwatch-61f71](https://earthwatch-61f71.web.app)
 and deploys Hosting and the Node 22 Gen 2 function `server` in Mumbai.
+The canonical origin for page metadata, social images, robots.txt and the sitemap is `https://earthwatch.site`. Connect the apex domain in Firebase Hosting. The default Firebase domains remain allowed for API requests.
 Keep local NUXT_PUBLIC overrides unset for deployment.
 Vue is bundled because Firebase excludes node_modules from uploads.
 The script moves the trimmed Functions SDK out of Nitro's output so the CLI
