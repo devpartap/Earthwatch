@@ -1,4 +1,6 @@
 <script setup lang="ts">
+usePageSeo('/')
+if (import.meta.prerender) prerenderRoutes(['/robots.txt', '/sitemap.xml'])
 const example = useRoute().query.example
 const question = ref(typeof example === 'string' ? example : '')
 const { submitted, scope, target, region, message, pending, investigate, reset: resetPreview } = usePreflight()
@@ -104,7 +106,7 @@ function submit() {
     </nav>
     <Transition name="fade">
       <div v-if="loading" class="boot fixed inset-0 grid place-content-center justify-items-center gap-6" role="status">
-        <div class="orbit motion-safe:animate-spin" />
+        <div class="boot-earth" aria-hidden="true" />
         <span class="brand">EarthWatch</span>
         <span class="font-mono uppercase text-xs tracking-widest motion-safe:animate-pulse">Loading Earth</span>
       </div>

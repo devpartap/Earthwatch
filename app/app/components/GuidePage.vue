@@ -3,7 +3,7 @@ const { behind = false } = defineProps<{ behind?: boolean }>()
 const title = behind ? 'Behind EarthWatch' : 'How to use'
 const next = behind ? '/how-to-use' : '/behind-earthwatch'
 const nextTitle = behind ? 'How to use' : 'Behind EarthWatch'
-useHead({ title: behind ? title : 'How to use EarthWatch' })
+usePageSeo(behind ? '/behind-earthwatch' : '/how-to-use')
 </script>
 
 <template>

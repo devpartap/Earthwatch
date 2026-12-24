@@ -63,3 +63,7 @@ The globe uses illustrative imagery and simulated lighting. The day, cloud and n
 On 22 December 2026, Chromium connected the built Nuxt app to the live Python API with simulated background tiles. An undated Bhatsa query returned the 12 December acquisition for the suggested 14.925 km square. Opening and cancelling the picker preserved the result. “Show me the water mask” switched the map through the live follow-up endpoint. Desktop and phone-sized replay checks also verified an exact-date query followed by **Last 3 months** on the same square.
 
 For annual questions confirm the square, then read the annual summary and quarterly line chart. Select a quarter for dates, matched areas and the change between the first and last years. Expand the method and a quarter for scene IDs and rejected candidates. Cancel pauses the stream. Resume reuses the checkpoint while the panel stays mounted. The SVG satellite follows a diagonal route with a trailing grid. Reduced motion keeps it still. The scan illustrates processing and does not indicate a live orbit.
+
+## Search and sharing
+
+Set `NUXT_PUBLIC_SITE_URL` to the public HTTPS origin of the frontend in the Node server environment. Canonical links, social previews, `/robots.txt` and `/sitemap.xml` use this origin. Without it the server uses the request origin, which can be internal behind a proxy. For static hosting set both public variables before running `pnpm generate`. Check the sitemap on the deployed domain before submitting it to search engines.

@@ -79,14 +79,17 @@ header { top: 5.5%; left: var(--edge); }
 .active .globe { left: 50%; top: 42%; width: min(88vw,85dvh); }
 .active .composer { left: 50%; bottom: 6%; translate: -50% 0; width: min(90vw,660px); }
 .boot { background: var(--color-base-100); }
-.orbit {
-  width: 64px;
+.boot-earth {
+  width: 80px;
   aspect-ratio: 1;
   border-radius: 50%;
-  border: 1px solid var(--color-base-300);
-  border-top-color: var(--color-primary);
-  box-shadow: inset 4px 4px 10px -7px var(--color-primary);
+  background: #08152b url(/earth-spin.webp) 0 0 / 100% auto;
+  box-shadow: 0 0 24px #56baff38;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .boot-earth { animation: revolve 4s steps(72) infinite; }
+}
+@keyframes revolve { to { background-position-y: -5760px; } }
 .fade-leave-active { transition: opacity .6s; }
 .fade-leave-to { opacity: 0; }
 @keyframes reveal { from { opacity: 0; translate: 0 4px; } }
