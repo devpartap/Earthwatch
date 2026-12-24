@@ -150,3 +150,23 @@ The original Bhatsa script uses a snapped UTM square and also requires valid red
 Run `uv run python src/check_land.py export/reviewed.csv` with one independently reviewed, aligned 20 m cell per row. Use columns `scene,cell,season,label,source,B02,B04,B08,B11`. Record acquisition ID, grid cell ID, local season, label (`built_up` or `bare_soil`) and a dated reference citation. Use clear SCL 4–6 cells inside the square, supplying surface reflectance means for complete 2 × 2 blocks and native B11. Use NaN for missing reflectance. Reviewers must assign labels independently of these indices and SCL. Check dates, alignment and provenance manually.
 
 The script requires both classes in at least two seasons and reports usable, positive and overlapping counts by season and label. Compare positive NDBI on bare soil with BSI overlap, and check how often BSI also flags buildings. Zero is an exploratory cutoff. The script cannot verify source independence or authorize a growth claim. No reviewed dataset ships with the project.
+
+## Cloud Run API
+
+Run `./deploy.sh` from core on Linux with Bash, uv, curl and gcloud signed in as
+`contact.growzy@gmail.com`. The script requires billing on `earthwatch-61f71`.
+It deploys the private FastAPI service `earthwatch-core` in Mumbai
+(`asia-south1`), prints its URL and checks /openapi.json with an identity token.
+The Nuxt app is deployed separately. Use an authenticated proxy for browser access.
+
+The first run copies only GOOGLE_API_KEY from the environment or core/.env to
+Secret Manager. For rotation, add a version to earthwatch-core-google-api-key
+and redeploy. The runtime account gets access only to that secret.
+One worker and a revision maximum of one instance limit concurrent costs.
+Idle capacity scales to zero. Restarts discard history and reset local quotas.
+Builds, retained images, requests, secret access and outbound traffic can incur charges.
+
+In the Cloud Run console, roll back by routing all traffic to the previous
+healthy revision. To remove the service, delete earthwatch-core in asia-south1.
+Separately review and remove its unused Artifact Registry images, build source
+archives, secret and runtime service account if no longer needed.
