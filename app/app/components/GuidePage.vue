@@ -8,7 +8,7 @@ useHead({ title: behind ? title : 'How to use EarthWatch' })
 
 <template>
   <main id="top" class="guide relative isolate">
-    <div aria-hidden="true" class="stars fixed inset-0 pointer-events-none -z-10" />
+    <StarField :count="720" class="fixed -z-10 opacity-80" />
     <nav class="flex items-center justify-between gap-4 pt-8 md:pt-12">
       <NuxtLink to="/" class="brand">EarthWatch</NuxtLink>
       <NuxtLink :to="next" class="text-sm font-medium text-neutral hover:text-white">{{ nextTitle }} ↗</NuxtLink>
@@ -37,16 +37,6 @@ useHead({ title: behind ? title : 'How to use EarthWatch' })
 .guide {
   height: auto;
   padding-inline: max(6vw, (100vw - 1240px) / 2);
-}
-.guide .stars { opacity: .8; }
-.guide .stars::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image: inherit;
-  background-size: 109px 113px, 179px 163px, 79px 71px, 313px 293px;
-  transform: scaleX(-1);
-  opacity: .65;
 }
 .manual h1 { font-size: clamp(2rem, 4.4vw, 3.6rem); line-height: 1.07; letter-spacing: -.055em; }
 @media (max-width: 700px) {

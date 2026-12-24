@@ -27,15 +27,6 @@ main {
   min-height: 320px;
   background: var(--color-base-100);
 }
-.stars {
-  background-image:
-    radial-gradient(.8px at 20% 70%, currentColor, transparent),
-    radial-gradient(1px at 75% 22%, currentColor, transparent),
-    radial-gradient(.6px at 60% 23%, currentColor, transparent),
-    radial-gradient(1.2px at 30% 85%, currentColor, transparent);
-  background-size: 167px 153px, 271px 313px, 97px 111px, 419px 227px;
-  opacity: .38;
-}
 header { top: 5.5%; left: var(--edge); }
 .brand {
   font: 400 clamp(18px,1.55vw,28px)/1 var(--font-display);

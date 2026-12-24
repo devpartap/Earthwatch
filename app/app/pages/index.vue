@@ -58,7 +58,7 @@ function submit() {
 
 <template>
   <main class="relative overflow-clip isolate" :class="{ active: submitted, 'awaiting-region': pending && target && !region }">
-    <div class="stars absolute inset-0 pointer-events-none" aria-hidden="true" />
+    <StarField class="absolute opacity-[.38]" />
     <EarthGlobe :centered="!!submitted" :target="target" :region="region" @ready="ready" @map-status="mapStatus = $event" />
     <header class="absolute">
       <button class="btn btn-ghost brand" aria-label="EarthWatch home" @click="reset">EarthWatch</button>
