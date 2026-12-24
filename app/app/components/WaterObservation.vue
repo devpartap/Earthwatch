@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Map as LibreMap } from 'maplibre-gl'
 import type { Analysis } from '../composables/usePreflight'
-import type { Layer } from '../composables/useObservation'
+import type { Layer, Observation } from '../composables/useObservation'
 import type { Square } from '../utils/square'
 
 const { landIndices = false, analysis, map, square, dimensions, name, credits } = defineProps<{
@@ -63,10 +63,49 @@ function choose(key: keyof typeof layers) {
   if (!opacity.value) opacity.value = 100
 }
 
+const library = inject(libraryKey)!
+const observations = shallowRef<Observation[]>(library.get<Observation[]>('observations') ?? [])
+const active = ref(library.get<number>('active') ?? -1)
+function view(index: number) {
+  const data = observations.value[index]
+  if (!data) return
+  if (result.value === data) return
+  if (result.value) chat.remember(result.value)
+  active.value = index
+  result.value = data
+  day.value = data.selection.day
+  resolution.value = data.grid.transform[0]
+  error.value = ''
+  chat.requested.value = day.value
+  currentQuestion.value = 'View observation · ' + day.value
+}
+const restored = observations.value[active.value]
+if (restored) {
+  result.value = restored
+  resolution.value = restored.grid.transform[0]
+  day.value = restored.selection.day
+}
 watch([result, error], () => report.value?.refresh(), { flush: 'post' })
+library.bind({ active, observations, layer, visible, opacity, hectares })
+watch(result, data => {
+  if (!data) active.value = -1
+  else if (!observations.value.includes(data)) {
+    observations.value = [...observations.value, data]
+    active.value = observations.value.length - 1
+    library.thumbnail(data.images.rgb)
+    library.save({ layer: layer.value, opacity: opacity.value, visible: visible.value })
+  }
+})
 onMounted(() => {
+  if (restored) return
   const observation = chat.requested.value
   if (!observation) currentQuestion.value = 'Find a recent clear view'
+  if (library.get('measuring')) {
+    day.value = observation === 'recent' ? '' : observation || ''
+    nextTick(() => { error.value = 'No completed result for this request. Retry to measure this area.' })
+    return
+  }
+  library.save({ measuring: true })
   rerun(!observation || observation === 'recent' ? '' : observation)
 })
 </script>
@@ -76,6 +115,10 @@ onMounted(() => {
     <template #subtitle>
       <span aria-live="polite">{{ result ? formatDay(result.acquired) + ' · ' + (visible && opacity ? layers[layer] : 'Overlay hidden') : pending ? phase : error ? 'Observation unavailable' : 'Single observation' }}</span>
     </template>
+    <select v-if="observations.length > 1 || (!result && observations.length)" aria-label="Saved observations" class="mb-3 bg-zinc-800 rounded-lg p-2 w-full" :disabled="pending || thinking" :value="active" @change="view(Number(($event.target as HTMLSelectElement).value))">
+      <option disabled value="-1">Open a saved observation</option>
+      <option v-for="(item,i) in observations" :key="i" :value="i">{{ item.selection.day }} · {{ item.scene_id }}</option>
+    </select>
     <details v-if="archive.length" class="mb-3">
       <summary class="cursor-pointer text-neutral">Earlier messages</summary>
       <p v-for="(text, i) in archive" :key="i" class="mt-2">{{ text }}</p>

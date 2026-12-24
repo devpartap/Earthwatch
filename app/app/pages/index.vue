@@ -3,12 +3,18 @@ usePageSeo('/')
 if (import.meta.prerender) prerenderRoutes(['/robots.txt', '/sitemap.xml'])
 const example = useRoute().query.example
 const question = ref(typeof example === 'string' ? example : '')
-const { submitted, scope, target, region, message, pending, investigate, reset: resetPreview } = usePreflight()
+const preview = usePreflight()
+const { submitted, scope, target, region, message, pending, reset: resetPreview } = preview
+function investigate(text: string) { library.start(text) }
 const chat = createChat(submitted, computed(() => scope.value?.observation), investigate)
+const library = useLibrary(preview, chat)
+const { hasHistory, notice, restoring } = library
+provide(libraryKey, library)
 provide(chatKey, chat)
 provide('scope', scope)
 const { busy, follow } = chat
 function reset() {
+  library.close()
   chat.clear()
   question.value = ''
   resetPreview()
@@ -51,7 +57,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', leave))
 
 function submit() {
   const text = question.value.trim()
-  if (!text || tooLong.value || busy.value) return
+  if (restoring.value || !text || tooLong.value || busy.value) return
   if (follow.value) follow.value(text)
   else investigate(text)
   question.value = ''
@@ -65,6 +71,8 @@ function submit() {
     <header class="absolute">
       <button class="btn btn-ghost brand" aria-label="EarthWatch home" @click="reset">EarthWatch</button>
     </header>
+    <button v-if="hasHistory" class="history-link absolute cursor-pointer py-2 text-sm font-medium hover:underline" @click="navigateTo('/history')">History</button>
+    <p v-if="notice" role="alert" class="absolute top-20 left-1/2 -translate-x-1/2 rounded-xl bg-black/90 px-3 py-2 text-sm text-amber-200">{{ notice }}</p>
     <h1 class="hero-title absolute">Explore Earth<br>by satellite.</h1>
     <section class="composer absolute">
       <div class="preview-stack absolute bottom-full w-full mb-3 flex flex-col gap-2 max-h-[75dvh]">
@@ -105,7 +113,7 @@ function submit() {
       <NuxtLink to="/behind-earthwatch" class="py-2 hover:text-primary underline">Behind EarthWatch</NuxtLink>
     </nav>
     <Transition name="fade">
-      <div v-if="loading" class="boot fixed inset-0 grid place-content-center justify-items-center gap-6" role="status">
+      <div v-if="loading || restoring" class="boot fixed inset-0 grid place-content-center justify-items-center gap-6" role="status">
         <div class="boot-earth" aria-hidden="true" />
         <span class="brand">EarthWatch</span>
         <span class="font-mono uppercase text-xs tracking-widest motion-safe:animate-pulse">Loading Earth</span>
@@ -113,3 +121,15 @@ function submit() {
     </Transition>
   </main>
 </template>
+
+<style scoped>
+.history-link { right: var(--edge); top: 5%; }
+.active .history-link { left: calc(var(--edge) + max(205px, 17vw)); right: auto; top: calc(5.5% - 9px); text-shadow: 0 1px 4px black, 0 0 8px black; }
+@media (max-width: 700px) {
+  .history-link { top: 3%; }
+  .active .history-link { top: calc(4% - 8px); }
+}
+@media (max-width: 550px) {
+  .active .history-link { left: 10px; top: 72px; }
+}
+</style>

@@ -17,7 +17,7 @@ export function useObservationLayers(map: LibreMap, result: Ref<Observation | un
     }
   }
   watch([layer, opacity, visible], paint)
-  watch(result, async (data, _, cleanup) => {
+  watch(result, async (data, previous, cleanup) => {
     status.value = 'loading'
     if (!data) return
     keys = Object.keys(data.images) as Layer[]
@@ -30,9 +30,11 @@ export function useObservationLayers(map: LibreMap, result: Ref<Observation | un
         if (map.getSource(id)) map.removeSource(id)
       }
     })
-    layer.value = 'rgb'
-    opacity.value = 100
-    visible.value = true
+    if (previous || !data.images[layer.value]) {
+      layer.value = 'rgb'
+      opacity.value = 100
+      visible.value = true
+    }
     try {
       const images = keys.map(key => {
         const img = new Image()

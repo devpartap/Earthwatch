@@ -72,11 +72,6 @@ const report = useTemplateRef('report')
 const selected = ref(1)
 const transition = computed(() => result.value?.transitions[selected.value])
 const detail = computed(() => charts.value[selected.value - 1]!)
-watch(result, value => {
-  selected.value = value?.largest_change_quarter ?? value?.quarters[0] ?? 1
-})
-watch(result, () => report.value?.refresh(), { flush: 'post' })
-
 const colors = ['#7fffd5', '#ffbf85', '#8ccaff', '#d5adff', '#f997b2', '#e3e987']
 const x = (index: number) => 68 + index * 80
 const y = (area: number) => 124 - 110 * area / peak.value
@@ -95,6 +90,7 @@ const { area, hectares, unit, convert } = useArea()
 const relative = new Intl.NumberFormat('en', { style: 'percent', signDisplay: 'exceptZero', maximumSignificantDigits: 3 })
 
 function rerun() {
+  library.save({ pairs: undefined })
   resume = undefined
   rows.value = []
   result.value = undefined
@@ -141,7 +137,31 @@ async function run() {
     running.value = false
   }
 }
-onMounted(run)
+const library = inject(libraryKey)!
+const restored = library.get<Result>('annualResult')
+if (restored) result.value = restored
+library.bind({ rows, total, epsg, resolution, downloaded, annualResult: result, selected, hectares })
+watch(result, value => {
+  selected.value = value?.largest_change_quarter ?? value?.quarters[0] ?? 1
+})
+watch(result, () => report.value?.refresh(), { flush: 'post' })
+
+watch(result, data => {
+  if (!data) return
+  library.save({ rows: rows.value })
+  const image = data.frequency?.water || data.transitions[selected.value]?.image
+  if (image) library.thumbnail(image)
+})
+onMounted(() => {
+  if (restored) return
+  if (library.get('measuring')) {
+    rows.value = []
+    message.value = 'Comparison interrupted. Retry to start again'
+    return
+  }
+  library.save({ measuring: true })
+  run()
+})
 onBeforeUnmount(() => controller?.abort())
 </script>
 
@@ -223,7 +243,7 @@ onBeforeUnmount(() => controller?.abort())
             </button>
           </div>
         </div>
-        <PairMap v-if="series.length > 1 && resume" :map="map" :token="resume"
+        <PairMap v-if="series.length > 1" :quarters="result.quarters" :map="map" :token="resume"
           :quarter="selected" :days="result.quarters.includes(selected) ? [detail.samples[0]!.day!, detail.samples.at(-1)!.day!] : []"
           :analysis="analysis" @download="downloaded = $event" @rerun="rerun" />
         <div class="summary" aria-live="polite">

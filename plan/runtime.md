@@ -35,7 +35,7 @@ The complete frame includes `analysis` and `green_threshold` (null for water). F
 
 ## Page session
 
-Nuxt keeps the active square, result and messages in page memory. Reset or reload clears the conversation. `POST /api/v1/follow-ups` accepts `question`, `place`, `acquired` and up to six history strings of 500 characters each. The existing LangChain quota pool returns a validated `action` and `day` (empty unless requesting a date). Use the current evidence for explanations and layer changes. Rerun the observation endpoint for another day or recent search. A new place restarts preflight and requires confirmation. Python stores no conversation.
+Nuxt saves anonymous investigations in browser IndexedDB. Reload restores the current investigation. Home leaves saved history intact. The server checkpoint token stays in memory only. Interrupted work requires a retry after reload. `POST /api/v1/follow-ups` accepts `question`, `place`, `acquired` and up to six history strings of 500 characters each. The existing LangChain quota pool returns a validated `action` and `day` (empty unless requesting a date). Use the current evidence for explanations and layer changes. Rerun the observation endpoint for another day or recent search. A new place restarts preflight and requires confirmation. Python stores no conversation.
 
 ## When to introduce jobs
 

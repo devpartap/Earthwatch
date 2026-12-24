@@ -4,11 +4,13 @@ import type { Layer, Observation } from '../composables/useObservation'
 import type { Analysis } from '../composables/usePreflight'
 
 type Pair = Pick<Observation, 'bbox' | 'grid' | 'preview_stride'> & { images: Observation['images'][] }
-const props = defineProps<{ map: LibreMap, token: string, quarter: number, days: string[], analysis: Analysis }>()
+const props = defineProps<{ map: LibreMap, token?: string, quarters: number[], quarter: number, days: string[], analysis: Analysis }>()
 const emit = defineEmits<{ download: [number], rerun: [] }>()
 const { apiBase } = useRuntimeConfig().public
 const box = inject<Ref<{ x: number, y: number, w: number, h: number }>>('regionRect')!
-const cache = new Map<number, Pair>()
+const library = inject(libraryKey)!
+const pairs = shallowRef<Record<number, Pair>>(library.get('pairs') ?? {})
+const failures = reactive<Record<number, string>>({})
 const controller = new AbortController()
 const cached = ref(false)
 const busy = ref(false)
@@ -30,40 +32,49 @@ function place() {
 onMounted(() => { props.map.on('move', place) })
 onBeforeUnmount(() => { controller.abort(); props.map.off('move', place) })
 
-async function load() {
-  if (busy.value || controller.signal.aborted || !props.days.length) return
-  const q = props.quarter
-  busy.value = true
-  error.value = ''
-  try {
-    cached.value = cache.has(q)
-    if (!cached.value) {
-      const response = await fetch(apiBase.replace(/\/$/, '') + '/api/v1/water-series/preview', {
-        method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: props.token, quarter: q }),
-      })
-      const data = await response.json()
-      if (data.downloaded_bytes != null) emit('download', data.downloaded_bytes)
-      expired.value = response.status === 410
-      if (!response.ok) {
-        if (props.quarter === q) error.value = data.message || 'Imagery unavailable.'
-        return
-      }
-      cache.set(q, data)
-    }
-    if (!controller.signal.aborted && q === props.quarter) pair.value = cache.get(q)
-  } catch {
-    if (props.quarter === q) error.value = 'Could not load imagery.'
-  } finally {
-    busy.value = false
-    if (q !== props.quarter) load()
+library.bind({ pairs, pairLayer: layer, split })
+function display() {
+  pair.value = pairs.value[props.quarter]
+  cached.value = !!pair.value
+  error.value = failures[props.quarter] || ''
+  if (!props.token && !pair.value) {
+    expired.value = true
+    error.value = 'This preview wasn’t saved before the session ended.'
   }
 }
-watch(() => props.quarter, () => {
-  pair.value = undefined
-  error.value = ''
-  load()
-}, { immediate: true })
+async function load() {
+  delete failures[props.quarter]
+  display()
+  if (busy.value || !props.token) return
+  busy.value = true
+  try {
+    while (!controller.signal.aborted) {
+      const q = [props.quarter, ...props.quarters].find(n => props.quarters.includes(n) && !pairs.value[n] && !failures[n])
+      if (!q) break
+      try {
+        const response = await fetch(apiBase.replace(/\/$/, '') + '/api/v1/water-series/preview', {
+          method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: props.token, quarter: q }),
+        })
+        const data = await response.json()
+        if (controller.signal.aborted) return
+        if (data.downloaded_bytes != null) emit('download', data.downloaded_bytes)
+        if (!response.ok) {
+          expired.value = response.status === 410
+          failures[q] = data.message || 'Imagery unavailable.'
+        } else {
+          if (!Object.keys(pairs.value).length) library.thumbnail(data.images[0].rgb)
+          pairs.value = { ...pairs.value, [q]: data }
+        }
+      } catch {
+        failures[q] = 'Could not load imagery.'
+      }
+      display()
+    }
+  } finally {
+    busy.value = false
+  }
+}
 watch([pair, layer], async ([data, key], _, cleanup) => {
   pictures.value = []
   if (!data) return
@@ -80,13 +91,15 @@ watch([pair, layer], async ([data, key], _, cleanup) => {
     }))
     if (!stale) { place(); pictures.value = urls }
   } catch {
-    if (!stale) { pair.value = undefined; cache.delete(props.quarter); error.value = 'Could not display imagery.' }
+    if (!stale) { pair.value = undefined; error.value = 'Could not display imagery.' }
   }
 })
+watch(() => props.quarter, load, { immediate: true })
 </script>
 
 <template>
   <section class="mt-4">
+    <p v-if="quarters.length" class="text-xs text-neutral mb-2">{{ busy ? 'Loading' : 'Available' }} · {{ Object.keys(pairs).length }}/{{ quarters.length }} quarter previews</p>
     <template v-if="days.length">
       <div class="flex items-center justify-between">
         <strong>Map · Q{{ quarter }}</strong>

@@ -14,6 +14,12 @@ const details = ref(false)
 const { latitude, longitude, side_meters, bounds } = region
 const initial = { latitude, longitude, side_meters, bounds: { ...bounds } }
 const selection = shallowRef<Square>(initial)
+const library = inject(libraryKey)!
+library.bind({ selection, confirmed }, true)
+const camera = library.get<{ center: [number, number], zoom: number }>('camera')
+function saveCamera() {
+  library.save({ camera: { center: map.getCenter().toArray(), zoom: map.getZoom() } })
+}
 const maxSideKm = region.max_side_km
 const oversized = computed(() => maxSideKm != null && selection.value.side_meters > maxSideKm * 1000)
 const dimensions = computed(() => {
@@ -41,6 +47,10 @@ function project() {
 }
 
 function edit() {
+  if (confirmed.value) {
+    library.editArea()
+    library.save({ selection: selection.value })
+  }
   confirmed.value = undefined
   emit('reset', selection.value.bounds)
 }
@@ -97,11 +107,14 @@ function nudge(e: KeyboardEvent, corner = '') {
 }
 watch(selection, project)
 onMounted(() => {
+  if (camera) map.jumpTo(camera)
+  map.on('moveend', saveCamera)
   project()
   map.on('move', project)
   map.on('resize', project)
 })
 onBeforeUnmount(() => {
+  map.off('moveend', saveCamera)
   map.off('move', project)
   map.off('resize', project)
 })
