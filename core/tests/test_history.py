@@ -186,6 +186,8 @@ def test_green_history(monkeypatch, analysis):
     left, _, _, top = history.study_grid(history.WaterSeries(**args))[3]
 
     def scenes(reads, bbox, start, end, epsg):
+        reads.progress("metadata", reads.downloaded)
+        reads.progress("processing_metadata", reads.downloaded)
         item = tile(start, left, str(start))
         item["assets"]["green"]["proj:transform"][-1] = top
         return [item]
@@ -195,7 +197,11 @@ def test_green_history(monkeypatch, analysis):
         early = scene["id"].startswith("2021")
         values = dict(nir=.2, scl=4, red=.2 if early else .05, green=.3 if early else .1)
         a, b, c, d = extent
-        return np.full(((d - b) // 10, (c - a) // 10), values[name])
+        pixels = np.full(((d - b) // 10, (c - a) // 10), values[name])
+        if name != "scl":
+            reads.imagery_bytes += pixels.size * 2
+            reads.report_imagery()
+        return pixels
 
     monkeypatch.setattr(history, "read_band", read)
     monkeypatch.setattr(history, "covering_scenes", scenes)
@@ -204,8 +210,21 @@ def test_green_history(monkeypatch, analysis):
     report = frames[-1]
     full = frames[0]["total"] / 10000
     assert report["analysis"] == analysis
-    assert frames[1]["row"]["green_km2"] == 0
-    assert frames[5]["row"]["green_km2"] == full
+    rows = [f["row"] for f in frames if f["type"] == "quarter"]
+    assert rows[0]["green_km2"] == 0
+    assert rows[4]["green_km2"] == full
+    phases = [f for f in frames if f["type"] == "progress"]
+    assert [f["phase"] for f in phases[:2]] == ["metadata", "processing_metadata"]
+    downloads = [f for f in phases if f.get("imagery_total_bytes")]
+    first = downloads[0]
+    assert first["day"] == "2021-01-01" and first["quarter"] == first["tile"] == 1
+    size = first["imagery_total_bytes"]
+    bands = 3 if analysis == "combined" else 2
+    assert [f["imagery_bytes"] for f in downloads[:bands + 2]] == [
+        *(i * size // bands for i in range(bands + 1)), 0,
+    ]
+    assert any(f["phase"] == "measuring" for f in phases)
+    assert api.histories[frames[0]["token"]].reads.progress is None
     if analysis == "combined":
         assert seen == {"red", "green", "nir", "scl"}
         assert report["green_means"] == {"2021": 0, "2022": full}
@@ -524,3 +543,70 @@ def test_large_history_five_tiles(monkeypatch):
     row = job.sample()
     assert row["scenes"] == list("01234")
     assert row["water_km2"] == pytest.approx(job.total * .0256)
+
+
+def test_mumbai_progress_before_first_pair(monkeypatch):
+    from time import sleep
+
+    def scenes(reads, bbox, start, end, epsg):
+        reads.downloaded += 100
+        if start.year == 2024 and start.month == 1:
+            sleep(0.05)
+        return [tile(start, 0, str(start))]
+
+    def mosaic(reads, tiles, epsg, extent, inside, analysis, *, resolution):
+        assert resolution == 40 and analysis == "vegetation"
+        day = tiles[0]["id"]
+        if day == "2020-01-01":
+            sleep(0.05)
+        return np.where(inside, 2, 255), [day], {}
+
+    monkeypatch.setattr(history, "mosaic", mosaic)
+    monkeypatch.setattr(preflight, "API_KEY", None)
+    monkeypatch.setattr(history, "covering_scenes", scenes)
+    monkeypatch.setattr(api, "HISTORY_PROGRESS_SECONDS", 0.005)
+    frames = events(latitude=19.08081835, longitude=72.87888045, side_meters=50120,
+                    analysis="vegetation", first_year=2020, last_year=2024, endpoints_only=True)
+    assert frames[0]["resolution"] == 40
+    first = next(i for i, f in enumerate(frames) if f["type"] == "quarter")
+    assert any(f["type"] == "progress" and f["stage"] == "search" and f["year"] == 2024
+               and f["quarter"] == 1 and f["downloaded_bytes"] == 200 for f in frames[:first])
+    assert any(f["type"] == "progress" and f["stage"] == "imagery" and f["year"] == 2020
+               and f["quarter"] == 1 for f in frames[:first])
+    assert [f["row"]["year"] for f in frames if f["type"] == "quarter"] == [2020] * 4 + [2024] * 4
+    assert frames[-1]["quarters"] == [1, 2, 3, 4]
+    assert frames[-1]["mean_change_km2"] == 0
+    assert frames[-1]["type"] == "complete"
+
+
+def test_close_during_progress_stops_reads_before_resume(monkeypatch):
+    from time import sleep
+    from threading import Event
+
+    stopped = Event()
+
+    def scenes(reads, *args):
+        try:
+            for _ in range(200):
+                reads.timeout()
+                sleep(0.005)
+        finally:
+            stopped.set()
+        return []
+
+    async def check():
+        response = await api.water_series(api.HistoryRequest(**args))
+        stream = response.body_iterator
+        token = json.loads((await anext(stream))[6:])["token"]
+        async for frame in stream:
+            event = json.loads(frame[6:])
+            if event.get("stage") == "search":
+                break
+        await stream.aclose()
+        assert stopped.is_set()
+        assert api.histories[token].expires != float("inf")
+        assert not api.histories[token].rows
+
+    monkeypatch.setattr(history, "covering_scenes", scenes)
+    monkeypatch.setattr(api, "HISTORY_PROGRESS_SECONDS", 0.01)
+    asyncio.run(check())

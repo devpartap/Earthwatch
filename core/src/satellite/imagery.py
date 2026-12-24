@@ -5,14 +5,14 @@ import logging
 import os
 import re
 from datetime import UTC, date, datetime, timedelta
-from time import monotonic
+from time import monotonic, sleep
 
 import numpy as np
 import rasterio as rio
 import requests
 import shapely
-from rasterio.windows import from_bounds
-from urllib3.exceptions import HTTPError, ReadTimeoutError
+from rasterio.windows import Window, from_bounds
+from urllib3.exceptions import HTTPError, ProtocolError, ReadTimeoutError
 
 from satellite.catalogue import SEARCH
 from investigation.preflight import config
@@ -32,12 +32,34 @@ class Unavailable(Exception):
     """A safe, actionable explanation for a selection without a measurement."""
 
 
+def retry_read(reads, operation, request):
+    for attempt in range(3):
+        try:
+            return request()
+        except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError,
+                requests.HTTPError, ReadTimeoutError, ProtocolError) as exc:
+            if isinstance(exc, requests.exceptions.SSLError):
+                raise
+            if isinstance(exc, requests.HTTPError) and (
+                exc.response is None or exc.response.status_code not in (408, 500, 502, 503, 504)
+            ):
+                raise
+            logger.warning("event=%s_failure error=%s attempt=%d downloaded_bytes=%d",
+                           operation, type(exc).__name__, attempt + 1, reads.downloaded)
+            reads.timeout()
+            if attempt == 2:
+                raise
+            sleep(0.5 * 2**attempt)
+
+
 class Reads(requests.Session):
     def __init__(self, progress=None):
         super().__init__()
         self.progress = progress
         self.deadline = monotonic() + INVESTIGATION_TIMEOUT_SECONDS
         self.downloaded = 0
+        self.imagery_bytes = 0
+        self.imagery_total_bytes = None
 
     def timeout(self):
         remaining = self.deadline - monotonic()
@@ -46,37 +68,42 @@ class Reads(requests.Session):
             raise Unavailable("Time limit reached. Try a smaller square or fewer years.")
         return min(remaining, 20)
 
-    def fetch_range(self, url, start, length):
+    def report_imagery(self):
         if self.progress:
-            self.progress("downloading", self.downloaded)
-        for attempt in range(2):
-            try:
-                return self._range(url, start, length)
-            except (requests.Timeout, ReadTimeoutError):
-                logger.warning("event=range_timeout attempt=%d requested_bytes=%d downloaded_bytes=%d",
-                               attempt + 1, length, self.downloaded)
-                self.timeout()  # Translate an exhausted deadline before retrying.
-                if attempt:
-                    raise
+            self.progress("downloading", self.downloaded, imagery_bytes=self.imagery_bytes,
+                          imagery_total_bytes=self.imagery_total_bytes)
+
+    def fetch_range(self, url, start, length):
+        def request():
+            self.report_imagery()
+            return self._range(url, start, length)
+
+        return retry_read(self, "range", request)
 
     def _range(self, url, start, length):
         if self.downloaded + length > MAX_BYTES:
             raise Unavailable("Download limit reached. Try a smaller square.")
         headers = {"Range": f"bytes={start}-{start + length - 1}", "Accept-Encoding": "identity"}
         with self.get(url, headers=headers, stream=True, timeout=self.timeout(), allow_redirects=False) as r:
+            r.raise_for_status()
             match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", r.headers.get("Content-Range", ""))
             if r.status_code != 206 or not match:
                 raise OSError("Missing range response")
             first, last, size = map(int, match.groups())
             if first != start or last != min(start + length, size) - 1:
                 raise OSError("Incorrect range")
-            try:
-                data = r.raw.read(last - first + 1)
-            finally:
-                # Include partial transfers when a response stalls mid-body.
-                self.downloaded += r.raw.tell()
-            if len(data) != last - first + 1:
-                raise OSError("Incomplete range")
+            # Socket timeouts measure inactivity. A trickling response can
+            # outlast the job, so check the deadline between socket reads.
+            remaining = last - first + 1
+            data = bytearray()
+            while remaining:
+                self.timeout()
+                chunk = r.raw.read1(remaining)
+                if not chunk:
+                    raise ProtocolError("Incomplete range")
+                self.downloaded += len(chunk)
+                data.extend(chunk)
+                remaining -= len(chunk)
             return data, size
 
 
@@ -145,7 +172,8 @@ def covering_scenes(reads, bbox, start, end, epsg):
     before = reads.downloaded
     returned = 0
     cursors = []
-    for number in range(1, MAX_PAGES + 1):
+
+    def request_page():
         if reads.progress:
             reads.progress("metadata", reads.downloaded)
         response = reads.post(SEARCH, json=payload, timeout=reads.timeout())
@@ -153,6 +181,10 @@ def covering_scenes(reads, bbox, start, end, epsg):
         if reads.downloaded > MAX_BYTES:
             raise Unavailable("Catalogue exceeds the download limit. Try a smaller square.")
         response.raise_for_status()
+        return response
+
+    for number in range(1, MAX_PAGES + 1):
+        response = retry_read(reads, "catalogue", request_page)
         page = response.json()
         returned += len(page["features"])
         scenes.extend(scene for scene in page["features"]
@@ -269,7 +301,7 @@ def reflectance(values, band, harmonized):
     return result
 
 
-def read_band(reads, scene, key, epsg, extent, *, resolution=10):
+def read_band(reads, scene, key, epsg, extent, *, resolution=10, use=None):
     asset = scene["assets"][key]
     url = asset["href"]
     if not re.fullmatch(r"https://sentinel-cogs\.s3\.us-west-2\.amazonaws\.com/sentinel-s2-l2a-cogs/[\w/.-]+\.tif", url):
@@ -285,11 +317,15 @@ def read_band(reads, scene, key, epsg, extent, *, resolution=10):
             raise FileNotFoundError
         handle = Cog(reads, url, header)
         handles.append(handle)
-        return io.BufferedReader(handle, buffer_size=65536)
+        # Wide overview windows span adjacent compressed blocks. Avoid splitting
+        # each block across multiple round trips on high-latency connections.
+        wide = resolution > 10 and (extent[2] - extent[0]) >= 512 * resolution
+        buffer_size = 524288 if wide and key != "scl" else 65536
+        return io.BufferedReader(handle, buffer_size=buffer_size)
 
     try:
         with rio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
-            values = read_window(opener, key, epsg, extent, resolution)
+            values = read_window(opener, key, epsg, extent, resolution, reads, use)
     finally:
         # Discard partial pixels even if GDAL tolerated the short read.
         for handle in handles:
@@ -303,7 +339,7 @@ def read_band(reads, scene, key, epsg, extent, *, resolution=10):
     return reflectance(values, asset["raster:bands"][0], scene["properties"]["earthsearch:boa_offset_applied"])
 
 
-def read_window(opener, key, epsg, extent, resolution):
+def read_window(opener, key, epsg, extent, resolution, reads, use):
     with rio.open("band.tif", driver="GTiff", opener=opener) as src:
         step = 20 if key in ("scl", "swir16") else 10
         if src.crs != rio.CRS.from_epsg(epsg) or src.res != (step, step):
@@ -312,14 +348,29 @@ def read_window(opener, key, epsg, extent, resolution):
         if (src.window_bounds(window) != extent or min(window.col_off, window.row_off) < 0
                 or window.col_off + window.width > src.width or window.row_off + window.height > src.height):
             raise OSError("Misaligned window")
-        if resolution > step:
-            factor = resolution // step
+        factor = max(1, resolution // step)
+        if factor > 1:
             levels = src.overviews(1)
             if factor not in levels:
                 logger.warning("event=missing_overview band=%s factor=%d available=%s", key, factor, levels)
                 raise Unavailable(f"Missing {resolution} m overview for {key}. Choose a smaller square.")
             if window.height % factor or window.width % factor:
                 raise OSError("Misaligned overview window")
-            shape = (int(window.height) // factor, int(window.width) // factor)
-            return src.read(1, window=window, out_shape=shape, resampling=rio.enums.Resampling.nearest)
-        return src.read(1, window=window)
+        height, width = int(window.height) // factor, int(window.width) // factor
+        if not reads.progress or reads.imagery_total_bytes is None or key == "scl":
+            return src.read(1, window=window, out_shape=(height, width))
+
+        # Keep the dataset open so adjacent strips reuse GDAL's decoded blocks.
+        values = np.empty((height, width), dtype=src.dtypes[0])
+        # Give small selections intermediate updates too.
+        rows = min(128, (height + 15) // 16)
+        for start in range(0, height, rows):
+            stop = min(start + rows, height)
+            strip = Window(window.col_off, window.row_off + start * factor,
+                           window.width, (stop - start) * factor)
+            src.read(1, window=strip, out=values[start:stop])
+            # Overlapping tiles contribute only the samples assigned by the quality mask.
+            count = (stop - start) * width if use is None else np.count_nonzero(use[start:stop])
+            reads.imagery_bytes += 2 * count
+            reads.report_imagery()
+        return values

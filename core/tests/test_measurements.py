@@ -207,9 +207,12 @@ def test_synthetic_cog_reads_aligned_window_and_expands_scl(monkeypatch, capsys)
         assert "Traceback" not in capsys.readouterr().err
 
 
-def test_range_timeout_retry(monkeypatch):
+@pytest.mark.parametrize("failure", [
+    imagery.requests.ReadTimeout, imagery.requests.ConnectionError, imagery.ProtocolError,
+])
+def test_range_retry(monkeypatch, failure):
     with imagery.Reads() as reads:
-        request = Mock(side_effect=[imagery.requests.ReadTimeout(), (b"x", 1)])
+        request = Mock(side_effect=[failure(), (b"x", 1)])
         monkeypatch.setattr(reads, "_range", request)
         assert reads.fetch_range("unused", 0, 1) == (b"x", 1)
         assert request.call_count == 2
@@ -356,7 +359,7 @@ def test_four_tile_observation(monkeypatch, recent):
     monkeypatch.setattr(imagery, "covering_scenes", lambda *args: scenes[::-1])
     calls = []
 
-    def read(reads, tile, key, epsg, bounds, *, resolution):
+    def read(reads, tile, key, epsg, bounds, *, resolution, use=None):
         calls.append((tile["id"], key, bounds))
         assert bounds == imagery.tile_bounds(tile, extent)
         assert bounds[2] - bounds[0] == bounds[3] - bounds[1] == 60
@@ -383,6 +386,11 @@ def test_four_tile_observation(monkeypatch, recent):
     assert not calls
 
 
+@pytest.mark.parametrize("resolution, expected", [(10, 850), (20, 1000), (40, 1000)])
+def test_uncompressed_size_includes_b11_at_its_output_resolution(resolution, expected):
+    assert measurements.reflectance_bytes(100, True, resolution) == expected
+
+
 def test_observation_progress_is_driven_by_imagery_reads(monkeypatch):
     scene = dict(id="synthetic", properties={"datetime": "2024-05-14T03:00:00Z"})
     monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-2])])
@@ -394,6 +402,9 @@ def test_observation_progress_is_driven_by_imagery_reads(monkeypatch):
 
     def band(reads, scene, key, *args, resolution=10):
         reads.fetch_range(key, 0, 100)
+        if key != "scl":
+            reads.imagery_bytes += shape[0] * shape[1] * 2
+            reads.report_imagery()
         return np.full(shape, 6 if key == "scl" else .2)
 
     monkeypatch.setattr(imagery.Reads, "_range", fetch)
@@ -405,8 +416,13 @@ def test_observation_progress_is_driven_by_imagery_reads(monkeypatch):
         return [json.loads(frame.removeprefix("data: ")) for frame in response.text.strip().split("\n\n")]
 
     events = frames(square)
-    assert [event["type"] for event in events] == ["started"] + ["downloading"] * 5 + ["measuring", "previews", "complete"]
-    assert [event["downloaded_bytes"] for event in events[1:-2]] == list(range(0, 501, 100))
+    assert [event["type"] for event in events] == ["started"] + ["downloading"] * 9 + ["measuring", "previews", "complete"]
+    assert events[1]["imagery_total_bytes"] is None
+    assert [event["downloaded_bytes"] for event in events[1:-2]] == [0, 100, 200, 200, 300, 300, 400, 400, 500, 500]
+    band_bytes = shape[0] * shape[1] * 2
+    for index, event in enumerate(events[2:10]):
+        assert event["imagery_total_bytes"] == 4 * band_bytes
+        assert event["imagery_bytes"] == ((index + 1) // 2) * band_bytes
     assert events[-1]["data"] == client.post(url, json=square).json()
     failure, = frames(dict(square, side_meters=100001))
     assert failure["type"] == "error" and "Resize" in failure["data"]["message"]
@@ -471,7 +487,7 @@ def test_large_single_b11_grid(monkeypatch, caplog):
     scene = dict(id="mock", properties={"datetime": "2024-05-14T00:00:00Z"}, assets={"swir16": {}})
     monkeypatch.setattr(measurements, "find_scene", lambda *args: [(scene, args[-2])])
 
-    def read(reads, tile, key, epsg, bounds, *, resolution):
+    def read(reads, tile, key, epsg, bounds, *, resolution, use=None):
         assert resolution == 160
         a, b, c, d = bounds
         return np.full(((d-b)//resolution, (c-a)//resolution),
@@ -555,3 +571,84 @@ def test_catalogue_rejects_partial_or_repeating_pages():
     reads.post.return_value = catalogue_page(1, imagery.PAGE_SIZE * imagery.MAX_PAGES + 1, "more")
     with pytest.raises(imagery.Unavailable, match="exceeds"):
         imagery.covering_scenes(*args)
+
+
+def test_trickling_range_counts_partial_bytes_and_stops_at_deadline(monkeypatch):
+    from contextlib import nullcontext
+
+    with imagery.Reads() as reads:
+        response = Mock(status_code=206, headers={"Content-Range": "bytes 10-13/20"})
+        monkeypatch.setattr(reads, "get", lambda *a, **kw: nullcontext(response))
+
+        def trickle(remaining):
+            assert remaining == 4
+            reads.deadline = 0
+            return b"ab"
+
+        response.raw.read1.side_effect = trickle
+        with pytest.raises(imagery.Unavailable, match="Time limit"):
+            reads.fetch_range("unused", 10, 4)
+        assert reads.downloaded == 2
+        assert response.raw.read1.call_count == 1
+
+
+def test_catalogue_retries_only_failed_page(monkeypatch):
+    pause = Mock()
+    monkeypatch.setattr(imagery, "sleep", pause)
+    reads = Mock(downloaded=0)
+    reads.post.side_effect = [
+        catalogue_page(1, 2, "second"), imagery.requests.ConnectionError(),
+        catalogue_page(1, 2, None, 1),
+    ]
+    scenes = imagery.covering_scenes(reads, [72, 18, 73, 19], date(2024, 1, 1), date(2024, 2, 1), 32643)
+    assert len(scenes) == 1 and reads.downloaded == 8
+    assert [call.kwargs["json"].get("next") for call in reads.post.call_args_list] == [None, "second", "second"]
+    pause.assert_called_once_with(0.5)
+
+
+def test_transient_retry_limit_and_permanent_error(monkeypatch):
+    pause = Mock()
+    monkeypatch.setattr(imagery, "sleep", pause)
+    with imagery.Reads() as reads:
+        request = Mock(side_effect=imagery.requests.ConnectionError())
+        with pytest.raises(imagery.requests.ConnectionError):
+            imagery.retry_read(reads, "catalogue", request)
+        assert request.call_count == 3
+        assert [call.args[0] for call in pause.call_args_list] == [0.5, 1]
+        request = Mock(side_effect=imagery.requests.HTTPError(response=Mock(status_code=404)))
+        with pytest.raises(imagery.requests.HTTPError):
+            imagery.retry_read(reads, "range", request)
+        request.assert_called_once()
+
+
+@pytest.mark.parametrize("resolution", [10, 20, 40])
+def test_strip_progress_matches_single_read(monkeypatch, resolution):
+    from rasterio.enums import Resampling
+    from rasterio.io import MemoryFile
+    from rasterio.transform import from_origin
+
+    pixels = np.arange(1100 * 128, dtype="uint16").reshape(1100, 128)
+    with MemoryFile() as file:
+        with file.open(driver="GTiff", height=1100, width=128, count=1, dtype="uint16",
+                       crs="EPSG:32643", transform=from_origin(0, 11000, 10, 10)) as dataset:
+            dataset.write(pixels, 1)
+            dataset.build_overviews([2, 4], Resampling.nearest)
+        tif = file.read()
+    asset = {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/test/B08.tif",
+             "raster:bands": [{"scale": 1, "nodata": 65535}]}
+    scene = {"assets": {"nir": asset}, "properties": {"earthsearch:boa_offset_applied": True}}
+    with imagery.Reads() as reads:
+        monkeypatch.setattr(reads, "fetch_range", lambda url, start, length: (tif[start:start+length], len(tif)))
+        args = (reads, scene, "nir", 32643, (40, 0, 1280, 10960))
+        expected = imagery.read_band(*args, resolution=resolution)
+        use = np.ones(expected.shape, dtype=bool)
+        use[:, :3] = False
+        reads.progress = Mock()
+        reads.imagery_total_bytes = expected.size * 2
+        actual = imagery.read_band(*args, resolution=resolution, use=use)
+        np.testing.assert_array_equal(actual, expected)
+        counts = [call.kwargs["imagery_bytes"] for call in reads.progress.call_args_list]
+        assert len(counts) > 1
+        assert counts == sorted(set(counts))
+        assert 0 < counts[0] <= 2 * use[:128].sum()
+        assert counts[-1] == 2 * use.sum()

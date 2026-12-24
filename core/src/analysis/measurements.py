@@ -221,16 +221,21 @@ def observation_band(reads, parts, owner, key, epsg, extent, resolution):
         window = grid_window(bounds, extent, resolution * step)
         use = owners[window] == index
         if use.any():
-            values = read_band(reads, tile, key, epsg, bounds, resolution=resolution)
+            values = read_band(reads, tile, key, epsg, bounds, resolution=resolution, use=use)
             result[window][use] = values[use]
     return result
 
 
+def reflectance_bytes(cells, land, resolution):
+    # RGB and NIR use the output grid. B11 has a minimum pixel size of 20 m.
+    swir_cells = cells // 4 if resolution == 10 else cells
+    return 2 * (4 * cells + (swir_cells if land else 0))
+
+
 def input_bytes(parts, land, resolution):
     cells = sum((c - a) * (d - b) // resolution**2 for _, (a, b, c, d) in parts)
-    if resolution >= 20:
-        return cells, cells * (10 if land else 8)
-    return cells // 4, cells * 8 + (cells // 2 if land else 0)
+    quality = cells // 4 if resolution == 10 else cells
+    return quality, reflectance_bytes(cells, land, resolution)
 
 
 def recent_scene(reads, bbox, epsg, extent, inside, land_indices, resolution):
@@ -288,6 +293,8 @@ def measure_water(selection: ObservationSelection, progress=None) -> dict:
 
         if not np.any(inside & (scl >= 4) & (scl <= 6)):
             raise Unavailable("No clear pixels in the selected square. Try another date.")
+        # One output grid, independent of tile overlap and rejected quality masks.
+        reads.imagery_total_bytes = reflectance_bytes(inside.size, land, resolution)
         analysis = selection.analysis
         stride = ceil(max(shape) / 1024)
         display_inside = inside[::stride, ::stride]

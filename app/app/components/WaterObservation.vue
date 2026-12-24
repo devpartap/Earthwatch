@@ -8,9 +8,7 @@ const { landIndices = false, analysis: initialAnalysis, map, square, dimensions,
   landIndices?: boolean, analysis: Analysis, map: LibreMap, square: Square, dimensions: string, name: string, credits: string
 }>()
 const emit = defineEmits<{ edit: [], reset: [] }>()
-const { mode: analysis, day, result, pending, phase, resolution, downloaded, error, nearby, measure } = useObservation(square, initialAnalysis, landIndices)
-const stages = Object.values(observationStages)
-const step = computed(() => stages.indexOf(phase.value))
+const { mode: analysis, day, result, pending, phase, resolution, downloaded, imagery, error, nearby, measure } = useObservation(square, initialAnalysis, landIndices)
 const { layer, opacity, visible, status } = useObservationLayers(map, result)
 const { hectares, area } = useArea()
 const layers = computed<Partial<Record<Layer, string>>>(() => ({
@@ -200,19 +198,7 @@ onMounted(() => {
         </div>
       </div>
       <div v-if="pending" role="status" class="acquisition reveal">
-        <progress class="progress progress-primary w-full mb-2" aria-label="Observation stages completed"
-          :value="Math.max(0, step)" :max="stages.length" />
-        <ol class="grid gap-1 mb-4">
-          <li class="flex items-center gap-1" v-for="(label, i) in stages" :key="label" :aria-current="i === step ? 'step' : undefined"
-            :class="i === step ? 'text-teal-200 font-medium' : 'text-[#bfc5c9]'">
-            <span class="grid w-5 shrink-0 place-items-center">
-              <span v-if="i === step" aria-hidden="true"
-                class="size-3.5 rounded-full border-2 border-teal-200/30 border-t-teal-200 motion-safe:animate-spin" />
-              <template v-else>{{ i < step ? '✓' : i + 1 }}</template>
-            </span>
-            {{ label }}
-          </li>
-        </ol>
+        <ObservationProgress :phase="phase" :imagery="imagery" />
         <p class="font-medium text-sm">{{ day ? 'Observation date' : 'Search window' }}</p>
         <p class="text-neutral mt-1">{{ day ? day + ' UTC' : 'Last 3 months' }}</p>
         <dl class="spectral-bands">

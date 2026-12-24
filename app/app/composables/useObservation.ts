@@ -50,7 +50,7 @@ export const observationStages = {
 
 type ObservationFrame =
   | { type: 'started', resolution: number }
-  | { type: keyof typeof observationStages, downloaded_bytes: number }
+  | { type: keyof typeof observationStages, downloaded_bytes: number, imagery_bytes?: number, imagery_total_bytes?: number | null }
   | { type: 'complete', data: Observation }
   | { type: 'error', data: { message: string } }
 
@@ -63,6 +63,7 @@ export function useObservation(square: Square, initialAnalysis: Analysis, landIn
   const pending = computed(() => !!phase.value)
   const resolution = ref<number>()
   const downloaded = ref<number>()
+  const imagery = shallowRef<{ ready: number, total: number }>()
   const error = ref('')
   const nearby = ref<string[]>([])
   let active: AbortController | undefined
@@ -73,6 +74,7 @@ export function useObservation(square: Square, initialAnalysis: Analysis, landIn
     phase.value = ''
     resolution.value = undefined
     downloaded.value = undefined
+    imagery.value = undefined
     result.value = undefined
     error.value = ''
     nearby.value = []
@@ -115,6 +117,9 @@ export function useObservation(square: Square, initialAnalysis: Analysis, landIn
           }
           phase.value = observationStages[frame.type] ?? phase.value
           downloaded.value = frame.downloaded_bytes
+          imagery.value = frame.type === 'downloading' && frame.imagery_total_bytes && frame.imagery_bytes != null
+            ? { ready: frame.imagery_bytes, total: frame.imagery_total_bytes }
+            : undefined
         }
         if (!data && !message) throw Error('Incomplete observation')
       } else {
@@ -154,5 +159,5 @@ export function useObservation(square: Square, initialAnalysis: Analysis, landIn
       }
     }
   }
-  return { mode, day, result, pending, phase, resolution, downloaded, error, nearby, measure }
+  return { mode, day, result, pending, phase, resolution, downloaded, imagery, error, nearby, measure }
 }

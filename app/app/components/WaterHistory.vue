@@ -6,6 +6,11 @@ import type { Square } from '../utils/square'
 const props = defineProps<{ analysis: Analysis, map: LibreMap, credits: string, square: Square, years: Period, name: string, dimensions: string }>()
 const emit = defineEmits<{ edit: [] }>()
 const label = props.analysis === 'vegetation' ? 'Green cover' : 'Visible water'
+const bands = {
+  water: 'B03 (green), B08 (near-infrared)',
+  vegetation: 'B04 (red), B08 (near-infrared)',
+  combined: 'B03 (green), B04 (red), B08 (near-infrared)',
+}
 const indices = props.analysis === 'combined' ? 'NDWI + NDVI' : props.analysis === 'vegetation' ? 'NDVI' : 'NDWI'
 type Comparison = { green_km2: number, unclear_km2: number, water_to_green: number | null }
 type Row = { gap_reason?: string, days_apart?: number, cloud?: number, fallback?: boolean, excluded?: Record<string, number>, screened_day?: string, year: number, quarter: number, day?: string, scenes?: string[], pixels: number, water_km2?: number, green_km2?: number, unclear_km2?: number, water_to_green?: number | null,
@@ -19,7 +24,13 @@ type Result = {
   quarter_pixels: Record<number, number | null>, type: 'complete', analysis: Analysis, green_threshold?: number,
   green_means: Record<string, number>, comparisons: Record<number, Comparison>, transitions: Record<number, { image: string, km2: number, share: number | null }>, means: Record<string, number>, minima: number[], matched: Record<number, number>,
   mean_change_km2: number | null, largest_change_quarter: number | null, quarter_change_km2: Record<number, number>, quarters: number[], common_pixels: number, verified: boolean, citations?: string[] }
+type Activity = {
+  type: 'progress', stage: 'search' | 'imagery' | 'report', year: number | null, quarter: number | null, elapsed_seconds: number
+  phase?: keyof typeof observationStages, day?: string | null, tile?: number | null
+  imagery_bytes?: number, imagery_total_bytes?: number | null
+}
 type Frame = { downloaded_bytes?: number } & (Result | { type: 'started', rows: Row[], token: string, total: number, epsg: number, resolution?: number }
+  | Activity
   | { type: 'quarter', row: Row } | { type: 'error', message: string, retryable?: boolean })
 const { apiBase } = useRuntimeConfig().public
 const rows = ref<Row[]>([])
@@ -30,6 +41,18 @@ const epsg = ref(0)
 const resolution = ref<number>()
 const running = ref(false)
 const message = ref('')
+const activity = shallowRef<Activity>()
+const phase = computed(() => {
+  const event = activity.value
+  if (event?.stage === 'report' || rows.value.length === props.years.quarters) return 'Comparing samples'
+  if (event?.phase) return observationStages[event.phase]
+  return event?.stage === 'imagery' ? observationStages.downloading : observationStages.metadata
+})
+const imagery = computed(() => {
+  const event = activity.value
+  if (event?.imagery_total_bytes && event.imagery_bytes != null)
+    return { ready: event.imagery_bytes, total: event.imagery_total_bytes }
+})
 const retryable = ref(true)
 let resume: string | undefined
 let controller: AbortController | undefined
@@ -104,6 +127,7 @@ async function run() {
   const { first_year, last_year, endpoints_only } = props.years
   controller = new AbortController()
   const { signal } = controller
+  activity.value = undefined
   running.value = true
   message.value = ''
   try {
@@ -121,8 +145,12 @@ async function run() {
         epsg.value = event.epsg
         resolution.value = event.resolution ?? 10
         rows.value = event.rows
-      } else if (event.type === 'quarter') rows.value.push(event.row)
-      else if (event.type === 'error') {
+      } else if (event.type === 'progress') {
+        activity.value = event
+      } else if (event.type === 'quarter') {
+        rows.value.push(event.row)
+        activity.value = undefined
+      } else if (event.type === 'error') {
         retryable.value = event.retryable !== false
         message.value = event.message
         return
@@ -171,11 +199,23 @@ onBeforeUnmount(() => controller?.abort())
       {{ periodLabel(years) }} · {{ indices }}
     </template>
     <p class="bubble">{{ currentQuestion }}</p>
-    <progress v-if="running" class="progress progress-primary w-full" aria-label="Quarters processed"
-      :value="rows.length" :max="years.quarters" />
-    <div v-if="!result" class="flex justify-between items-center my-2 gap-2" role="status">
-      <span>{{ message || 'Checking Sentinel-2' }} · {{ rows.length }}/{{ years.quarters }} quarters</span>
-      <button v-if="retryable" class="btn btn-sm rounded-full" @click="running ? controller?.abort() : run()">{{ running ? 'Cancel' : resume ? 'Resume' : 'Retry' }}</button>
+    <ObservationProgress v-if="running" :phase="phase" :imagery="imagery" :quarters="{ done: rows.length, total: years.quarters }">
+      <div class="flex justify-between items-center gap-2 mb-3">
+        <div role="status">
+          {{ rows.length }}/{{ years.quarters }} quarters
+          <template v-if="activity?.year"> · {{ activity.year }} Q{{ activity.quarter }}</template>
+          <template v-if="activity"> · {{ activity.elapsed_seconds }}s</template>
+          <p v-if="activity?.day" class="text-xs text-[#bfc5c9] mt-1">
+            {{ activity.day }} UTC<template v-if="activity.tile"> · Tile {{ activity.tile }}</template>
+          </p>
+        </div>
+        <button class="btn btn-sm rounded-full" @click="controller?.abort()">Cancel</button>
+      </div>
+    </ObservationProgress>
+    <p v-if="running" class="text-xs text-[#bfc5c9]">{{ bands[analysis] }} · SCL quality mask</p>
+    <div v-else-if="!result" class="flex justify-between items-center my-2 gap-2" role="status">
+      <div>{{ message }} · {{ rows.length }}/{{ years.quarters }} quarters</div>
+      <button v-if="retryable" class="btn btn-sm rounded-full" @click="run()">{{ resume ? 'Resume' : 'Retry' }}</button>
     </div>
     <template v-else>
       <div class="text-[15px] leading-relaxed" role="status">

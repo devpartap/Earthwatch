@@ -54,7 +54,7 @@ def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stri
     classes = np.full(inside.shape, 255, dtype="uint8")
     sources = []
     quality = np.zeros(inside.shape, dtype="uint8")
-    for tile in sorted(tiles, key=lambda t: t["id"]):
+    for number, tile in enumerate(sorted(tiles, key=lambda t: t["id"]), 1):
         bounds = tile_bounds(tile, extent, resolution)
         if bounds is None:
             continue
@@ -74,13 +74,23 @@ def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stri
             data = read_band(reads, scene, name, epsg, bounds, resolution=resolution)
             return data[sample].copy() if preview_stride else data
 
+        if reads.progress:
+            reads.imagery_bytes = 0
+            reads.imagery_total_bytes = None
+            reads.progress("downloading", reads.downloaded, tile=number)
         scl = band("scl")
         quality[window][needed] = scl[needed]
         if not (needed & (scl >= 4) & (scl <= 6)).any():
             continue
+        if reads.progress:
+            # Each candidate can skip cloudy tiles. Only this tile's bands are known.
+            reads.imagery_total_bytes = scl.size * 2 * (3 if analysis == "combined" else 2)
+            reads.report_imagery()
         nir = band("nir")
         green = band("green") if analysis != "vegetation" or preview_stride else None
         red = band("red") if analysis != "water" or preview_stride else None
+        if reads.progress:
+            reads.progress("measuring", reads.downloaded)
         values, indices = classify(
             nir, scl, needed, green=green if analysis != "vegetation" else None,
             red=red if analysis != "water" else None,
@@ -144,6 +154,8 @@ class History:
         self.total = int(self.inside.sum())
         if not self.total:
             raise Unavailable("No grid centres inside this square.")
+        self.activity = None
+        self.screening_day = None
         self.rows = []
         self.pending = {}
         self.masks = {}
@@ -171,6 +183,7 @@ class History:
         else:
             row = self.sample_single(year, q)
         self.attempts = 0
+        self.activity = None
         self.rows.append(row)
         return row
 
@@ -178,6 +191,8 @@ class History:
         start = date(year, 1 + 3 * q, 1)
         end = (start + timedelta(days=95)).replace(day=1) - timedelta(days=1)
         middle = start + (end - start) // 2
+        self.screening_day = None
+        self.activity = ("search", year, q + 1)
         scenes = covering_scenes(self.reads, self.bbox, start, end, self.epsg)
         options = {}
         for (day, platform, _), tiles in group_passes(scenes, start, end).items():
@@ -199,6 +214,9 @@ class History:
 
     def screen(self, option):
         analysis = self.request.analysis
+        day = option["day"]
+        self.screening_day = day.isoformat()
+        self.activity = ("imagery", day.year, (day.month - 1) // 3 + 1)
         classes, sources, excluded = mosaic(
             self.reads, option["tiles"], self.epsg, self.extent, self.inside, analysis,
             resolution=self.resolution,

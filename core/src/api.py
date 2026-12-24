@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import traceback
+from contextlib import aclosing
 from datetime import UTC, datetime
 from threading import BoundedSemaphore
 from time import monotonic
@@ -165,17 +166,17 @@ async def observe(selection: ObservationSelection, accept: str = Header("")) -> 
         updates = asyncio.Queue()
         disconnected = False
 
-        def progress(stage, downloaded, resolution=None):
+        def progress(stage, downloaded, resolution=None, **details):
             if disconnected:
                 raise Unavailable("Observation cancelled.")
-            loop.call_soon_threadsafe(updates.put_nowait, (stage, downloaded, resolution))
+            frame = dict(type=stage, downloaded_bytes=downloaded, resolution=resolution, **details)
+            loop.call_soon_threadsafe(updates.put_nowait, frame)
 
         worker = asyncio.create_task(run_in_threadpool(observation_response, selection, progress))
         worker.add_done_callback(lambda _: updates.put_nowait(None))
         try:
             while update := await updates.get():
-                stage, downloaded, resolution = update
-                yield "data: " + json.dumps(dict(type=stage, downloaded_bytes=downloaded, resolution=resolution)) + "\n\n"
+                yield "data: " + json.dumps(update) + "\n\n"
             response = await worker
             kind = b"complete" if response.status_code == 200 else b"error"
             yield b'data: {"type":"' + kind + b'","data":' + response.body + b'}\n\n'
@@ -232,6 +233,58 @@ histories: dict[str, History] = {}
 
 class HistoryRequest(WaterSeries):
     resume: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+HISTORY_PROGRESS_SECONDS = 2
+
+
+async def history_updates(job):
+    """Keep the stream active during slow catalogue and imagery reads."""
+    loop = asyncio.get_running_loop()
+    messages = asyncio.Queue()
+    latest = {}
+
+    def progress(phase, downloaded, **details):
+        nonlocal latest
+        stage, year, quarter = job.activity
+        tile = details.pop("tile", latest.get("tile")) if stage == "imagery" else None
+        latest = dict(stage=stage, year=year, quarter=quarter, phase=phase,
+                      day=job.screening_day, tile=tile, **details)
+        loop.call_soon_threadsafe(messages.put_nowait, latest)
+
+    job.reads.progress = progress
+    updates = workflow.astream({"job": job}, stream_mode="updates")
+    try:
+        while True:
+            pending = asyncio.create_task(anext(updates, None))
+            pending.add_done_callback(lambda _: messages.put_nowait(None))
+            try:
+                while True:
+                    try:
+                        message = await asyncio.wait_for(messages.get(), HISTORY_PROGRESS_SECONDS)
+                    except TimeoutError:
+                        stage, year, quarter = job.activity or ("report", None, None)
+                        message = dict(stage=stage, year=year, quarter=quarter)
+                        if all(latest.get(k) == v for k, v in message.items()):
+                            message = latest
+                    if message is None:
+                        break
+                    yield {"progress": message}
+                update = pending.result()
+            finally:
+                if not pending.done():
+                    # Cancelling the await alone leaves a worker thread writing
+                    # to a checkpoint the browser can immediately resume.
+                    job.reads.deadline = 0
+                    if job.activity is None:
+                        pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
+            if update is None:
+                return
+            yield update
+    finally:
+        job.reads.progress = None
+        await updates.aclose()
+
+
 
 
 @app.post("/api/v1/water-series")
@@ -269,17 +322,20 @@ async def water_series(selection: HistoryRequest):
             job.expires = float("inf")
             job.reads.deadline = started + job.remaining
             yield frame("started", token=token, rows=list(job.rows), total=job.total, epsg=job.epsg, resolution=job.resolution)
-            async for update in workflow.astream({"job": job}, stream_mode="updates"):
-                if "sample" in update:
-                    row = update["sample"]["quarter"]
-                    logger.info(
-                        "event=quarter year=%d quarter=%d usable=%d excluded=%s downloaded_bytes=%d",
-                        row["year"], row["quarter"], row["pixels"],
-                        row.get("excluded"), job.reads.downloaded,
-                    )
-                    yield frame("quarter", row=row)
-                else:
-                    terminal = frame("complete", **update["report"]["result"])
+            async with aclosing(history_updates(job)) as updates:
+                async for update in updates:
+                    if "progress" in update:
+                        yield frame("progress", **update["progress"], elapsed_seconds=int(monotonic() - started))
+                    elif "sample" in update:
+                        row = update["sample"]["quarter"]
+                        logger.info(
+                            "event=quarter year=%d quarter=%d usable=%d excluded=%s downloaded_bytes=%d",
+                            row["year"], row["quarter"], row["pixels"],
+                            row.get("excluded"), job.reads.downloaded,
+                        )
+                        yield frame("quarter", row=row)
+                    else:
+                        terminal = frame("complete", **update["report"]["result"])
         except Unavailable as exc:
             logger.warning("event=history_unavailable reason=%s", exc)
             terminal = frame("error", message=str(exc), retryable=False)
