@@ -215,8 +215,7 @@ onMounted(() => {
     </form>
     <div v-if="result && !editingDate" class="text-[#c3c7cb] leading-relaxed">
       <p v-if="result.coverage < 0.5" class="mb-2 text-amber-100">Most of this square is unknown. This is a partial view.</p>
-      <details class="report-info">
-        <summary class="report-toggle">Info</summary>
+      <ReportInfo>
         <p>Selected square · {{ dimensions }}</p>
         <p>Sentinel-2{{ result.scene_id.match(/^S2([A-Z])_/)?.[1] }} L2A · {{ result.grid.transform[0] }} m grid</p>
         <p>{{ selectionReason }}</p>
@@ -240,7 +239,7 @@ onMounted(() => {
           <p>{{ result.attribution }}</p>
           <p v-if="credits">{{ credits }}</p>
         </div>
-      </details>
+      </ReportInfo>
     </div>
     <div class="flex gap-4 mt-2 justify-between items-center">
       <button v-if="result" class="action" :disabled="thinking" :aria-expanded="editingDate" @click="changeDate">{{ editingDate ? 'Cancel' : 'Change date' }}</button>

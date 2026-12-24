@@ -65,9 +65,9 @@ function submit() {
 </script>
 
 <template>
-  <main class="relative overflow-clip isolate" :class="{ active: submitted, 'awaiting-region': pending && target && !region }">
+  <main class="relative overflow-clip isolate" :class="{ active: target, submitted, 'awaiting-region': pending && target && !region }">
     <StarField class="absolute opacity-[.38]" />
-    <EarthGlobe :centered="!!submitted" :target="target" :region="region" @ready="ready" @map-status="mapStatus = $event" />
+    <EarthGlobe :submitted="!!submitted" :target="target" :region="region" @ready="ready" @map-status="mapStatus = $event" />
     <header class="absolute">
       <button class="btn btn-ghost brand" aria-label="EarthWatch home" @click="reset">EarthWatch</button>
     </header>

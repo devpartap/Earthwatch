@@ -4,7 +4,7 @@ import { createRenderer } from './renderer'
 
 const props = defineProps<{
   region?: Region
-  centered: boolean
+  submitted: boolean
   target?: MapTarget
 }>()
 const emit = defineEmits<{ ready: [], mapStatus: [status: string] }>()
@@ -29,8 +29,8 @@ function stopFlight() {
   atTarget.value = false
 }
 
-watch(() => props.centered, centered => {
-  if (centered) return
+watch(() => props.submitted, submitted => {
+  if (submitted) return
   paused.value = matchMedia('(prefers-reduced-motion: reduce)').matches
   spin = defaultSpin
   zoom = 1

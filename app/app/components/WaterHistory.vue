@@ -374,8 +374,7 @@ onBeforeUnmount(() => controller?.abort())
       </figure>
       <WaterFrequency v-if="result.frequency" :data="result.frequency" />
     </template>
-    <details class="report-info">
-      <summary class="report-toggle">Info</summary>
+    <ReportInfo>
       <p v-if="result && series.length">
         Each point uses one Sentinel-2 observation. Only pixels usable on every compared date count toward the measurements.
         This excludes {{ area(result.excluded_km2) }} of the square.
@@ -409,7 +408,7 @@ onBeforeUnmount(() => controller?.abort())
           <p v-for="(r,j) in row.rejected" :key="j">{{ r.day }} · {{ r.reason }} · {{ r.pixels ?? 'unscreened' }} · {{ r.scenes.join(', ') }}</p>
         </details>
       </details>
-    </details>
+    </ReportInfo>
     <button class="edit-area mt-2" @click="emit('edit')">Edit area</button>
   </WaterPanel>
 </template>

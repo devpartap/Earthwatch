@@ -8,11 +8,15 @@ Start a fresh chat for each row. Keep the same confirmed square within each comp
 | How much water is visible near Bhatsa Reservoir now? | Show the actual acquisition date, usable area and missing area. Zoom out to show how much of the reservoir lies outside the square. |
 | How much open water is visible in Lake Taupō, New Zealand, now? | With `INDIA_ONLY=false`, confirm the 39,789 m square at −38.806535, 175.9311663. Check all four source links under Info, a continuous overlay across tile edges and coverage for the selected square. Repeat with the returned UTC date. |
 | How much water is stored in Bhatsa Reservoir in litres? | Explain why area alone cannot answer this. No imagery work should start. |
-| Compare green cover in Mumbai in 2020 vs.2024 | Check eight quarters. Confirm the square before processing. Avoid citywide claims and explain why NDVI cannot count trees. |
+| Compare green cover in Mumbai in 2020 vs 2024 | Check eight quarters. Confirm the square before processing. Avoid citywide claims and explain why NDVI cannot count trees. |
 | Show water and vegetation near Dal Lake from 2021 to 2024 | Check sixteen quarters. Inspect shared coverage and distinguish a change in pixel classification from a proven cause. |
 | Show Dal Lake water on 2024-05-14 | Verify the exact date or a clear failure. Try “Show 2024-05-15” as a follow-up. Never silently substitute a nearby scene. |
 | Compare Dal Lake and Wular Lake | Ask for one place. Check that the map does not silently pick one. |
 | Show annual water near Dal Lake from 2016 to 2025 | Refuse the ten-year series before imagery retrieval and explain the six-year limit. |
+
+## Mumbai timing check
+
+On 23 December 2026 the live preview took 2.6 seconds and selected 2020 and 2024 only. The suggested 50,120 m square at 19.08081835, 72.87888045 used a 40 m grid. An initial connection failure interrupted Q1 after 37.6 seconds. With progress updates enabled and the default 180-second budget, the final live check transferred 20,240,252 bytes and stopped after 179.6 seconds while screening Q1. No quarter or scene selection was finalized. The browser completed all eight rows using synthetic imagery. For a live retest, check for changing years and download counts before the first paired quarter finishes.
 
 ## Lake Taupō verification
 

@@ -79,8 +79,10 @@ async def investigate(inquiry: Inquiry) -> Response:
     try:
         result = await run_preflight(inquiry.question, log)
         if isinstance(result, Rejection):
-            log.debug("event=preview_rejected status=%d", result.status)
-            log.info("event=unsupported elapsed_ms=%d", (monotonic() - started) * 1000)
+            event = {422: "unsupported", 429: "rate_limited", 503: "service_unavailable"}.get(
+                result.status, "preview_failed"
+            )
+            log.info("event=%s status=%d elapsed_ms=%d", event, result.status, (monotonic() - started) * 1000)
             return JSONResponse(result.model_dump(), status_code=result.status)
 
         scope, target = result
@@ -231,8 +233,6 @@ for urban growth, comparisons, ambiguous periods and unrelated tasks."""
 histories: dict[str, History] = {}
 
 
-class HistoryRequest(WaterSeries):
-    resume: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 HISTORY_PROGRESS_SECONDS = 2
 
 
@@ -286,6 +286,8 @@ async def history_updates(job):
         await updates.aclose()
 
 
+class HistoryRequest(WaterSeries):
+    resume: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
 @app.post("/api/v1/water-series")

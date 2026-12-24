@@ -539,17 +539,22 @@ def test_model_cannot_clip_dates():
     preflight.missing_quarters.assert_not_awaited()
 
 
-def test_missing_scene_refuses_preview():
+def test_missing_scene_refuses_preview(caplog):
+    caplog.set_level("INFO")
     preflight.missing_quarters.return_value = ["2021 Q2", "2024 Q4"]
     result = client.post(url, json={"question": "When was Dal Lake driest?"})
     assert result.status_code == 422
+    assert "event=unsupported status=422" in caplog.text
     assert "2021 Q2, 2024 Q4" in result.json()["message"]
 
 
-def test_catalogue_unavailable():
+def test_catalogue_unavailable(caplog):
+    caplog.set_level("INFO")
     preflight.missing_quarters.side_effect = TimeoutError("private")
     result = client.post(url, json={"question": "When was Dal Lake driest?"})
     assert result.status_code == 503
+    assert "event=service_unavailable status=503" in caplog.text
+    assert "event=unsupported" not in caplog.text
     assert "Sentinel-2" in result.json()["message"]
     assert "private" not in result.text
 

@@ -39,3 +39,19 @@ def test_page_limit_is_inconclusive(monkeypatch):
     with pytest.raises(ValueError):
         asyncio.run(missing_quarters(77, 11, 2019, 2019))
     assert post.await_count == 4
+
+
+def test_connect_timeout_retries_current_page(monkeypatch):
+    post = AsyncMock(side_effect=[page([12, 7], True), httpx.ConnectTimeout("slow"), page([4, 1])])
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    assert asyncio.run(missing_quarters(77, 11, 2019, 2019)) == []
+    assert post.await_count == 3
+    assert post.await_args.kwargs["json"]["next"] == "cursor"
+
+
+def test_only_one_connection_retry_across_pages(monkeypatch):
+    post = AsyncMock(side_effect=[httpx.ConnectError("offline"), page([1], True), httpx.ConnectTimeout("slow")])
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    with pytest.raises(httpx.ConnectTimeout):
+        asyncio.run(missing_quarters(77, 11, 2019, 2019))
+    assert post.await_count == 3

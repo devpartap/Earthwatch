@@ -19,9 +19,16 @@ async def missing_quarters(lon: float, lat: float, first: int, last: int) -> lis
         "fields": {"include": ["properties.datetime"], "exclude": ["assets", "links", "geometry"]},
         "limit": 1000,
     }
-    async with asyncio.timeout(6), httpx.AsyncClient() as client:
+    retry_available = True
+    async with asyncio.timeout(15), httpx.AsyncClient() as client:
         for _ in range(4):
-            response = await client.post(SEARCH, json=query)
+            try:
+                response = await client.post(SEARCH, json=query)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if not retry_available:
+                    raise
+                retry_available = False
+                response = await client.post(SEARCH, json=query)
             response.raise_for_status()
             page = response.json()
             for scene in page["features"]:

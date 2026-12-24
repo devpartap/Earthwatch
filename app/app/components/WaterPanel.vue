@@ -117,7 +117,6 @@ main.active .composer:has(.observation) {
 .observation .report-toggle { cursor: pointer; color: #bae6fd; padding: 9px 0; font-size: 14px; line-height: 20px; }
 .observation .edit-area { display: block; margin-left: auto; padding: 0 14px; min-height: 36px; border: 1px solid #ffffff38; border-radius: 8px; background: #ffffff0a; }
 .observation .edit-area:hover { background: #ffffff18; }
-.observation .report-info > p { margin-bottom: 8px; }
 .spectral-bands { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; margin-top: 12px; }
 .spectral-bands dt { color: #bfc5c9; }
 .spectral-bands dd { margin: 0; }
