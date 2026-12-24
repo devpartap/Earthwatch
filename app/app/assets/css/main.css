@@ -54,7 +54,7 @@ header { top: 5.5%; left: var(--edge); }
   translate: -50% -50%;
   transition: rotate 1.2s var(--ease), left 1.4s var(--ease), top 1.4s var(--ease), width 1.4s var(--ease);
 }
-h1 {
+.hero-title {
   left: var(--edge);
   bottom: 48%;
   font: 400 min(4.15vw,9dvh)/1.13 var(--font-display);
@@ -103,7 +103,7 @@ h1 {
   header { top: 4%; }
   .globe:not(.targeting) { rotate: -90deg; }
   .globe { left: 51%; top: 30%; width: min(125vw,76dvh); }
-  h1 { bottom: 21%; font-size: min(8.1vw, 5.4dvh); }
+  .hero-title { bottom: 21%; font-size: min(8.1vw, 5.4dvh); }
   .composer { bottom: 8%; translate: 0; width: 88vw; }
   .composer .input { padding-left: 15px; gap: 10px; font-size: 16px; }
   .example { font-size: 14px; line-height: 24px; }

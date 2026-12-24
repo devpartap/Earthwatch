@@ -1,5 +1,6 @@
 <script setup lang="ts">
-const question = ref('')
+const example = useRoute().query.example
+const question = ref(typeof example === 'string' ? example : '')
 const { submitted, scope, target, region, message, pending, investigate, reset: resetPreview } = usePreflight()
 const chat = createChat(submitted, computed(() => scope.value?.observation), investigate)
 provide(chatKey, chat)
@@ -62,7 +63,7 @@ function submit() {
     <header class="absolute">
       <button class="btn btn-ghost brand" aria-label="EarthWatch home" @click="reset">EarthWatch</button>
     </header>
-    <h1 class="absolute">Explore Earth<br>by satellite.</h1>
+    <h1 class="hero-title absolute">Explore Earth<br>by satellite.</h1>
     <section class="composer absolute">
       <div class="preview-stack absolute bottom-full w-full mb-3 flex flex-col gap-2 max-h-[75dvh]">
         <div v-if="submitted" class="conversation text-sm" role="log" aria-label="Preview">
@@ -96,6 +97,11 @@ function submit() {
       </form>
       <p v-if="tooLong" role="alert" class="absolute w-full text-center text-sm mt-1">Please shorten your question to 500 characters.</p>
     </section>
+    <nav v-if="!submitted && !tooLong" aria-label="About EarthWatch"
+      class="absolute inset-x-0 bottom-0 flex h-[0%] min-h-9 items-center justify-center gap-5 text-sm font-medium text-neutral">
+      <NuxtLink to="/how-to-use" class="py-2 hover:text-primary underline">How to use</NuxtLink>
+      <NuxtLink to="/behind-earthwatch" class="py-2 hover:text-primary underline">Behind EarthWatch</NuxtLink>
+    </nav>
     <Transition name="fade">
       <div v-if="loading" class="boot fixed inset-0 grid place-content-center justify-items-center gap-6" role="status">
         <div class="orbit motion-safe:animate-spin" />
