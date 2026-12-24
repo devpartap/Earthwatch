@@ -769,3 +769,13 @@ def test_follow_up_preserves_explicit_day(model):
     body = dict(question="Show 2024-05-14", place="Dal Lake",
                 acquired="2024-05-10T05:00:00Z", history=[])
     assert client.post("/api/v1/follow-ups", json=body).status_code == 422
+
+
+def test_same_view_follow_ups_without_model(monkeypatch):
+    monkeypatch.setattr(preflight, "API_KEY", "")
+    for question, action in [("how much vegetation are there", "ndvi"), ("calculate ndvi too", "ndvi"),
+                             ("how much vegitation are is there", "ndvi"), ("calcuate ndvi too", "ndvi"),
+                             ("show water", "ndwi"), ("water to green ratio", "combined")]:
+        response = client.post("/api/v1/follow-ups", json={
+            "question": question, "place": "Bhatsa", "acquired": "2024-05-14T03:00:00Z"})
+        assert response.json() == {"action": action, "day": ""}

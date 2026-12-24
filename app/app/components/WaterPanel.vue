@@ -91,6 +91,8 @@ main.active .composer:has(.observation) {
 .composer:has(.observation) .input { height: 54px; padding: 6px 7px 6px 16px; font-size: 16px; }
 .preview-stack:has(.observation) > .conversation { display: none; }
 .observation .bubble { background: #ffffff12; border-radius: 16px 16px 3px 16px; margin: 12px 0 12px auto; padding: 9px 13px; width: fit-content; max-width: 92%; font-size: 14px; }
+.observation .follow-ups { display: grid; gap: 12px; margin-top: 16px; border-top: 1px solid #ffffff20; padding-top: 16px; }
+.observation .follow-ups .bubble { margin: 0 0 0 auto; }
 .observation .bubble:first-child { margin-top: 0; }
 .observation {
   width: 100%; max-height: calc(100dvh - 195px); min-height: 0;
@@ -137,7 +139,7 @@ main.active .composer:has(.observation) {
   main.active .composer:has(.observation) { left: 50%; translate: -50% 0; width: min(430px,96vw); }
   .observation { max-height: 43dvh; }
   @media (max-height: 740px) {
-    .observation.processing { max-height: 31dvh; }
+    .observation.processing { max-height: 43dvh; }
     .observation.processing .bubble { margin-bottom: 6px; padding: 5px 10px; }
   }
 }

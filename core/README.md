@@ -130,7 +130,7 @@ The JSON includes the selection, BBOX, acquisition timestamp, Earth Search item 
 
 ### Chat follow-ups
 
-Nuxt keeps session history in page memory until reset or reload. `POST /api/v1/follow-ups` sends the question, place, acquisition timestamp and up to six recent messages for LangChain classification. The model selects a typed action. Nuxt quotes the observation, changes the overlay or requests another validated observation. A different place goes through preflight and area confirmation again. No images are sent to the model.
+Nuxt stores investigation history in browser IndexedDB. `POST /api/v1/follow-ups` sends the question, place, acquisition timestamp and up to six recent messages for classification. Simple same-view water and vegetation questions resolve locally in Python. Other questions use LangChain. Missing NDVI or NDWI triggers combined analysis on the same square and UTC date. The chat tracks metadata download, scene processing, imagery download, measurement and preview generation. Nuxt quotes the observation, changes the overlay or requests another validated observation. A different place goes through preflight and area confirmation again. No images are sent to the model.
 
 ### Live checks
 

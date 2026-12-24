@@ -405,8 +405,8 @@ def test_observation_progress_is_driven_by_imagery_reads(monkeypatch):
         return [json.loads(frame.removeprefix("data: ")) for frame in response.text.strip().split("\n\n")]
 
     events = frames(square)
-    assert [event["type"] for event in events] == ["started"] + ["downloading"] * 5 + ["measuring", "complete"]
-    assert [event["downloaded_bytes"] for event in events[1:-1]] == list(range(0, 501, 100))
+    assert [event["type"] for event in events] == ["started"] + ["downloading"] * 5 + ["measuring", "previews", "complete"]
+    assert [event["downloaded_bytes"] for event in events[1:-2]] == list(range(0, 501, 100))
     assert events[-1]["data"] == client.post(url, json=square).json()
     failure, = frames(dict(square, side_meters=100001))
     assert failure["type"] == "error" and "Resize" in failure["data"]["message"]
@@ -531,6 +531,7 @@ def test_catalogue_stops_at_match_count_even_with_next_link(sizes):
     ]
     bbox = [72.64, 18.85, 73.12, 19.31]
     scenes = imagery.covering_scenes(reads, bbox, date(2020, 1, 1), date(2020, 3, 31), 32643)
+    assert [event.args[0] for event in reads.progress.call_args_list] == ["metadata"] * len(sizes) + ["processing_metadata"]
     assert len(scenes) == sum(sizes) // 2
     assert reads.downloaded == len(sizes) * 4
     assert reads.post.call_count == len(sizes)

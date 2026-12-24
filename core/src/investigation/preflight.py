@@ -107,7 +107,7 @@ class Intent(BaseModel):
 
 class FollowUp(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    action: Literal["area", "coverage", "method", "source", "selection", "limits",
+    action: Literal["area", "combined", "coverage", "method", "source", "selection", "limits",
                     "rgb", "mask", "ndwi", "ndvi", "ndbi", "bsi", "ndmi", "mndwi", "ndwi20", "recent", "date", "new_place", "unsupported"]
     day: str
 
@@ -516,3 +516,20 @@ async def suggest_region(target: Location) -> dict:
             region = square((south + north) / 2, (west + east) / 2, box)
             return dict(region, attribution=ATTRIBUTION, cached=cached)
     return square(target.latitude, target.longitude, None)
+
+
+def direct_follow_up(question: str) -> FollowUp | None:
+    """Handle simple same-view measurement requests without a model call."""
+    match = re.fullmatch(
+        r"(?:please )?(?:how much |show (?:me )?|calculate |calcuate |measure |add )?"
+        r"(?:the )?(ndvi|veg[ei]tation|green cover|ndwi|water|water and vegetation|water to green ratio)"
+        r"(?: area?| cover)?(?: is there| are there| too| as well| here)?[?.!]*",
+        " ".join(question.casefold().split()),
+    )
+    if match:
+        metric = match[1]
+        if metric in ("vegetation", "vegitation", "green cover", "ndvi"):
+            return FollowUp(action="ndvi", day="")
+        if metric in ("water", "ndwi"):
+            return FollowUp(action="ndwi", day="")
+        return FollowUp(action="combined", day="")

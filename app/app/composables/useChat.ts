@@ -47,7 +47,7 @@ export function createChat(submitted: Ref<string>, observation: ComputedRef<stri
 export const chatKey: InjectionKey<ReturnType<typeof createChat>> = Symbol('chat')
 
 export function useFollowUp(place: string, result: Ref<Observation | undefined>,
-  choose: (key: Layer) => void, rerun: (date: string) => void) {
+  choose: (key: Layer) => void, rerun: (date: string, add?: 'ndvi' | 'ndwi' | 'combined') => void) {
   const chat = inject(chatKey)!
   const { apiBase } = useRuntimeConfig().public
   const controller = new AbortController()
@@ -85,6 +85,23 @@ export function useFollowUp(place: string, result: Ref<Observation | undefined>,
         return
       }
       const action = reply.action
+      if (action === 'ndvi' || action === 'ndwi' || action === 'combined') {
+        const missing = action === 'combined'
+          ? data.water_km2 == null || data.green_km2 == null
+          : !data.images[action]
+        if (missing) {
+          turns.value.pop()
+          chat.remember(data)
+          chat.currentQuestion.value = question
+          rerun(data.selection.day, action)
+          return
+        }
+        if (action !== 'combined') choose(action)
+        const amount = action === 'ndvi' ? data.green_km2 + ' km² candidate green cover'
+          : action === 'ndwi' ? data.water_km2 + ' km² candidate water' : reading(data)
+        turns.value.push(`On ${data.selection.day}, I found ${amount} in the selected square. ${data.missing_km2} km² excluded.`)
+        return
+      }
       if (action === 'new_place' || action === 'recent'
           || (action === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(reply.day))) {
         turns.value.pop()
@@ -120,15 +137,13 @@ export function useFollowUp(place: string, result: Ref<Observation | undefined>,
         ndwi20: 'NDWI uses green and near-infrared reflectance on the B11 grid here.',
         ndbi: 'High NDBI may indicate built surfaces or bare soil. Check BSI and true colour.',
         bsi: 'Higher BSI suggests exposed soil. Neither index proves urban growth.',
-        ndvi: 'The NDVI view shows higher values in green. Grey pixels are excluded.',
-        ndwi: 'The NDWI view shows higher values in blue. Grey pixels are excluded.',
       }
       const experimental = ['ndbi', 'bsi', 'ndmi', 'mndwi', 'ndwi20'].includes(action)
-      if (experimental || ['mask', 'rgb', 'ndwi', 'ndvi'].includes(action)) {
+      if (experimental || ['mask', 'rgb'].includes(action)) {
         if (!data.images[action as Layer]) {
           turns.value.push(experimental
             ? 'Edit the area and enable experimental B11 layers before confirming.'
-            : 'Edit the area and select Water + green cover to include both indices.')
+            : 'This layer is unavailable for the selected date.')
           return
         }
         choose(action)

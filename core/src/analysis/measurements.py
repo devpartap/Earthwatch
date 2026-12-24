@@ -349,6 +349,8 @@ def measure_water(selection: ObservationSelection, progress=None) -> dict:
         if not usable:
             raise Unavailable("No usable reflectance in the selected square. Try another date.")
         total = int(inside.sum())
+        if progress:
+            progress("previews", reads.downloaded)
         images = previews(display_indices, display_classes, display_inside, rgb)
         reads.timeout()
     sources = [

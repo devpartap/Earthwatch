@@ -171,6 +171,8 @@ onBeforeUnmount(() => controller?.abort())
       {{ periodLabel(years) }} · {{ indices }}
     </template>
     <p class="bubble">{{ currentQuestion }}</p>
+    <progress v-if="running" class="progress progress-primary w-full" aria-label="Quarters processed"
+      :value="rows.length" :max="years.quarters" />
     <div v-if="!result" class="flex justify-between items-center my-2 gap-2" role="status">
       <span>{{ message || 'Checking Sentinel-2' }} · {{ rows.length }}/{{ years.quarters }} quarters</span>
       <button v-if="retryable" class="btn btn-sm rounded-full" @click="running ? controller?.abort() : run()">{{ running ? 'Cancel' : resume ? 'Resume' : 'Retry' }}</button>

@@ -4,20 +4,22 @@ import type { Analysis } from '../composables/usePreflight'
 import type { Layer, Observation } from '../composables/useObservation'
 import type { Square } from '../utils/square'
 
-const { landIndices = false, analysis, map, square, dimensions, name, credits } = defineProps<{
+const { landIndices = false, analysis: initialAnalysis, map, square, dimensions, name, credits } = defineProps<{
   landIndices?: boolean, analysis: Analysis, map: LibreMap, square: Square, dimensions: string, name: string, credits: string
 }>()
 const emit = defineEmits<{ edit: [], reset: [] }>()
-const { day, result, pending, phase, resolution, downloaded, error, nearby, measure } = useObservation(square, analysis, landIndices)
+const { mode: analysis, day, result, pending, phase, resolution, downloaded, error, nearby, measure } = useObservation(square, initialAnalysis, landIndices)
+const stages = Object.values(observationStages)
+const step = computed(() => stages.indexOf(phase.value))
 const { layer, opacity, visible, status } = useObservationLayers(map, result)
 const { hectares, area } = useArea()
-const layers: Partial<Record<Layer, string>> = {
+const layers = computed<Partial<Record<Layer, string>>>(() => ({
   rgb: 'True Colour',
-  ...(analysis !== 'vegetation' && { ndwi: 'NDWI' }),
-  ...(analysis !== 'water' && { ndvi: 'NDVI' }),
+  ...(analysis.value !== 'vegetation' && { ndwi: 'NDWI' }),
+  ...(analysis.value !== 'water' && { ndvi: 'NDVI' }),
   ...(landIndices && { mndwi: 'MNDWI', ndwi20: 'Paired NDWI', ndmi: 'NDMI', ndbi: 'NDBI', bsi: 'BSI' }),
-  mask: analysis === 'water' ? 'Water Mask' : 'Cover Mask',
-}
+  mask: analysis.value === 'water' ? 'Water Mask' : 'Cover Mask',
+}))
 const today = new Date().toISOString().slice(0, 10)
 const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' })
 const percent = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 2, minimumFractionDigits: 2 })
@@ -36,7 +38,11 @@ watch(() => turns.value.length, length => {
   report.value?.showLatest()
 })
 
-function rerun(value: string) {
+function rerun(value: string, add?: 'ndvi' | 'ndwi' | 'combined') {
+  if (add) {
+    analysis.value = 'combined'
+    choose(add === 'combined' ? 'mask' : add)
+  }
   editingDate.value = false
   day.value = value
   chat.requested.value = value || 'recent'
@@ -57,7 +63,7 @@ async function changeDate() {
   dateInput.value?.focus()
 }
 
-function choose(key: keyof typeof layers) {
+function choose(key: Layer) {
   layer.value = key
   visible.value = true
   if (!opacity.value) opacity.value = 100
@@ -72,6 +78,7 @@ function view(index: number) {
   if (result.value === data) return
   if (result.value) chat.remember(result.value)
   active.value = index
+  analysis.value = data.selection.analysis ?? initialAnalysis
   result.value = data
   day.value = data.selection.day
   resolution.value = data.grid.transform[0]
@@ -81,12 +88,13 @@ function view(index: number) {
 }
 const restored = observations.value[active.value]
 if (restored) {
+  analysis.value = restored.selection.analysis ?? initialAnalysis
   result.value = restored
   resolution.value = restored.grid.transform[0]
   day.value = restored.selection.day
 }
 watch([result, error], () => report.value?.refresh(), { flush: 'post' })
-library.bind({ active, observations, layer, visible, opacity, hectares })
+library.bind({ observationAnalysis: analysis, active, observations, layer, visible, opacity, hectares })
 watch(result, data => {
   if (!data) active.value = -1
   else if (!observations.value.includes(data)) {
@@ -117,7 +125,7 @@ onMounted(() => {
     </template>
     <select v-if="observations.length > 1 || (!result && observations.length)" aria-label="Saved observations" class="mb-3 bg-zinc-800 rounded-lg p-2 w-full" :disabled="pending || thinking" :value="active" @change="view(Number(($event.target as HTMLSelectElement).value))">
       <option disabled value="-1">Open a saved observation</option>
-      <option v-for="(item,i) in observations" :key="i" :value="i">{{ item.selection.day }} · {{ item.scene_id }}</option>
+      <option v-for="(item,i) in observations" :key="i" :value="i">{{ item.selection.day }} · {{ item.selection.analysis ?? initialAnalysis }} · {{ item.scene_id }}</option>
     </select>
     <details v-if="archive.length" class="mb-3">
       <summary class="cursor-pointer text-neutral">Earlier messages</summary>
@@ -192,6 +200,19 @@ onMounted(() => {
         </div>
       </div>
       <div v-if="pending" role="status" class="acquisition reveal">
+        <progress class="progress progress-primary w-full mb-2" aria-label="Observation stages completed"
+          :value="Math.max(0, step)" :max="stages.length" />
+        <ol class="grid gap-1 mb-4">
+          <li class="flex items-center gap-1" v-for="(label, i) in stages" :key="label" :aria-current="i === step ? 'step' : undefined"
+            :class="i === step ? 'text-teal-200 font-medium' : 'text-[#bfc5c9]'">
+            <span class="grid w-5 shrink-0 place-items-center">
+              <span v-if="i === step" aria-hidden="true"
+                class="size-3.5 rounded-full border-2 border-teal-200/30 border-t-teal-200 motion-safe:animate-spin" />
+              <template v-else>{{ i < step ? '✓' : i + 1 }}</template>
+            </span>
+            {{ label }}
+          </li>
+        </ol>
         <p class="font-medium text-sm">{{ day ? 'Observation date' : 'Search window' }}</p>
         <p class="text-neutral mt-1">{{ day ? day + ' UTC' : 'Last 3 months' }}</p>
         <dl class="spectral-bands">
@@ -235,12 +256,12 @@ onMounted(() => {
         </div>
       </details>
     </div>
-    <div class="flex gap-2 mt-3 justify-between">
-      <button v-if="result" class="action flex-1" :disabled="thinking" :aria-expanded="editingDate" @click="changeDate">{{ editingDate ? 'Cancel' : 'Change date' }}</button>
+    <div class="flex gap-4 mt-2 justify-between items-center">
+      <button v-if="result" class="action" :disabled="thinking" :aria-expanded="editingDate" @click="changeDate">{{ editingDate ? 'Cancel' : 'Change date' }}</button>
       <button class="action" @click="chat.clear(); emit('reset')">Reset</button>
       <button class="edit-area" @click="chat.remember(result); emit('edit')">Edit area</button>
     </div>
-    <div role="log" aria-label="Follow-ups" class="text-sm">
+    <div v-if="turns.length || thinking" role="log" aria-label="Follow-ups" class="follow-ups text-sm">
       <p v-for="(text, i) in turns" :key="i" :class="i % 2 ? 'leading-relaxed' : 'bubble'">{{ text }}</p>
       <p v-if="thinking" role="status" class="text-teal-200">Checking your question…</p>
     </div>

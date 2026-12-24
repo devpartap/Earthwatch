@@ -146,6 +146,8 @@ def covering_scenes(reads, bbox, start, end, epsg):
     returned = 0
     cursors = []
     for number in range(1, MAX_PAGES + 1):
+        if reads.progress:
+            reads.progress("metadata", reads.downloaded)
         response = reads.post(SEARCH, json=payload, timeout=reads.timeout())
         reads.downloaded += len(response.content)
         if reads.downloaded > MAX_BYTES:
@@ -166,6 +168,8 @@ def covering_scenes(reads, bbox, start, end, epsg):
                 raise OSError("Incomplete catalogue response")
             logger.info("event=catalogue_complete start=%s end=%s pages=%d records=%d compatible=%d bytes=%d",
                         start, end, number, returned, len(scenes), reads.downloaded - before)
+            if reads.progress:
+                reads.progress("processing_metadata", reads.downloaded)
             return scenes
         if isinstance(matched, int) and matched > PAGE_SIZE * MAX_PAGES:
             break

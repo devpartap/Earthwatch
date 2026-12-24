@@ -40,16 +40,25 @@ export interface Observation {
   images: Record<'rgb' | 'mask', string> & Partial<Record<Layer, string>>
 }
 
+export const observationStages = {
+  metadata: 'Downloading metadata',
+  processing_metadata: 'Processing metadata',
+  downloading: 'Downloading imagery',
+  measuring: 'Measuring cover',
+  previews: 'Preparing map layers',
+}
+
 type ObservationFrame =
   | { type: 'started', resolution: number }
-  | { type: 'downloading' | 'measuring', downloaded_bytes: number }
+  | { type: keyof typeof observationStages, downloaded_bytes: number }
   | { type: 'complete', data: Observation }
   | { type: 'error', data: { message: string } }
 
-export function useObservation(square: Square, analysis: Analysis, landIndices: boolean) {
+export function useObservation(square: Square, initialAnalysis: Analysis, landIndices: boolean) {
   const { apiBase } = useRuntimeConfig().public
   const day = ref('')
   const result = shallowRef<Observation>()
+  const mode = ref(initialAnalysis)
   const phase = ref('')
   const pending = computed(() => !!phase.value)
   const resolution = ref<number>()
@@ -79,6 +88,7 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
     const controller = new AbortController()
     active = controller
     phase.value = 'Searching the satellite archive…'
+    const analysis = mode.value
     const { latitude, longitude, side_meters } = square
     const request = { analysis, ...(landIndices && { land_indices: true }), latitude, longitude, side_meters, ...(day.value ? { day: day.value } : {}) }
     try {
@@ -103,7 +113,7 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
             message = frame.data.message
             break
           }
-          phase.value = frame.type === 'downloading' ? 'Downloading satellite imagery…' : 'Measuring cover…'
+          phase.value = observationStages[frame.type] ?? phase.value
           downloaded.value = frame.downloaded_bytes
         }
         if (!data && !message) throw Error('Incomplete observation')
@@ -144,5 +154,5 @@ export function useObservation(square: Square, analysis: Analysis, landIndices: 
       }
     }
   }
-  return { day, result, pending, phase, resolution, downloaded, error, nearby, measure }
+  return { mode, day, result, pending, phase, resolution, downloaded, error, nearby, measure }
 }
