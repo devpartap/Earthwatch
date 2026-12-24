@@ -90,7 +90,8 @@ def mosaic(reads, tiles, epsg, extent, inside, analysis="water", *, preview_stri
         green = band("green") if analysis != "vegetation" or preview_stride else None
         red = band("red") if analysis != "water" or preview_stride else None
         if reads.progress:
-            reads.progress("measuring", reads.downloaded)
+            reads.progress("measuring", reads.downloaded, imagery_bytes=reads.imagery_bytes,
+                           imagery_total_bytes=reads.imagery_total_bytes)
         values, indices = classify(
             nir, scl, needed, green=green if analysis != "vegetation" else None,
             red=red if analysis != "water" else None,
@@ -155,7 +156,7 @@ class History:
         if not self.total:
             raise Unavailable("No grid centres inside this square.")
         self.activity = None
-        self.screening_day = None
+        self.screening = {}
         self.rows = []
         self.pending = {}
         self.masks = {}
@@ -191,7 +192,7 @@ class History:
         start = date(year, 1 + 3 * q, 1)
         end = (start + timedelta(days=95)).replace(day=1) - timedelta(days=1)
         middle = start + (end - start) // 2
-        self.screening_day = None
+        self.screening = {}
         self.activity = ("search", year, q + 1)
         scenes = covering_scenes(self.reads, self.bbox, start, end, self.epsg)
         options = {}
@@ -212,10 +213,11 @@ class History:
                                           cloud=priority[0], priority=priority)
         return sorted(options.values(), key=lambda c: (c["cloud"], c["distance"], c["day"], c["priority"]))
 
-    def screen(self, option):
+    def screen(self, option, candidate, candidates):
         analysis = self.request.analysis
         day = option["day"]
-        self.screening_day = day.isoformat()
+        self.screening = dict(day=day.isoformat(), candidate=candidate, candidates=candidates,
+                              tiles=len(option["tiles"]))
         self.activity = ("imagery", day.year, (day.month - 1) // 3 + 1)
         classes, sources, excluded = mosaic(
             self.reads, option["tiles"], self.epsg, self.extent, self.inside, analysis,
@@ -250,13 +252,18 @@ class History:
             rejected.append(item)
         if row["pixels"]:
             row.pop("screened_day", None)
+        if self.reads.progress and any("pixels" in option for option in options):
+            self.activity = ("imagery", row["year"], row["quarter"])
+            self.screening = {}
+            self.reads.progress("measuring", self.reads.downloaded, quarter_complete=True)
         return row
 
     def sample_single(self, year, q):
         options = self.candidates(self.request.years[year], q)
         best = None
-        for option in sorted(options[:2], key=lambda c: c["distance"]):
-            self.screen(option)
+        shortlist = sorted(options[:2], key=lambda c: c["distance"])
+        for number, option in enumerate(shortlist, 1):
+            self.screen(option, number, len(shortlist))
             if best is None or option["pixels"] > best["pixels"]:
                 best = option
             if best["pixels"] == self.total:
@@ -271,6 +278,8 @@ class History:
                 rank = pair_rank(left, right)
                 if rank is not None:
                     ranked.append((rank, i, j))
+        # A paired search can revisit either year, but screens at most two dates per side.
+        limits = [min(2, len({pair[side] for pair in ranked})) for side in (1, 2)]
         screened = [set(), set()]
         best, overlap, best_rank = (None, None), -1, None
         for rank, i, j in sorted(ranked):
@@ -278,9 +287,9 @@ class History:
             if any(len(seen) >= 2 and index not in seen
                    for seen, index in zip(screened, (i, j))):
                 continue
-            for seen, index, option in zip(screened, (i, j), pair):
+            for seen, index, option, limit in zip(screened, (i, j), pair, limits):
                 if index not in seen:
-                    self.screen(option)
+                    self.screen(option, len(seen) + 1, limit)
                     seen.add(index)
             shared = int(np.bitwise_count(pair[0]["masks"][0] & pair[1]["masks"][0]).sum())
             if shared > overlap:

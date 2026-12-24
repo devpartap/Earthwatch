@@ -116,7 +116,7 @@ def test_resume(monkeypatch, wrong):
     monkeypatch.setattr(history, "covering_scenes", scenes)
     monkeypatch.setattr(history, "mosaic", mosaic)
     first = events()
-    assert [e["type"] for e in first] == ["started", "quarter", "error"]
+    assert [e["type"] for e in first if e["type"] != "progress"] == ["started", "quarter", "error"]
     token = first[0]["token"]
     assert events(resume=token, side_meters=120)[0]["type"] == "error"
     rest = events(resume=token)
@@ -215,8 +215,10 @@ def test_green_history(monkeypatch, analysis):
     assert rows[4]["green_km2"] == full
     phases = [f for f in frames if f["type"] == "progress"]
     assert [f["phase"] for f in phases[:2]] == ["metadata", "processing_metadata"]
-    downloads = [f for f in phases if f.get("imagery_total_bytes")]
+    downloads = [f for f in phases if f.get("phase") == "downloading" and f.get("imagery_total_bytes")]
     first = downloads[0]
+    assert len({(f["year"], f["quarter"]) for f in phases if f.get("quarter_complete")}) == 8
+    assert first["candidate"] == first["candidates"] == first["tiles"] == 1
     assert first["day"] == "2021-01-01" and first["quarter"] == first["tile"] == 1
     size = first["imagery_total_bytes"]
     bands = 3 if analysis == "combined" else 2
@@ -261,7 +263,7 @@ def test_endpoint_history_resumes_without_intermediate_years(monkeypatch, latest
     monkeypatch.setattr(preflight, "API_KEY", None)
     request = dict(first_year=2020, last_year=latest, analysis="vegetation", endpoints_only=True)
     first = events(**request)
-    assert len(first) == 3 and first[-1]["type"] == "error"
+    assert [e["type"] for e in first if e["type"] != "progress"] == ["started", "quarter", "error"]
     request["resume"] = first[0]["token"]
     assert events(**(request | {"endpoints_only": False}))[0]["type"] == "error"
     rest = events(**request)
@@ -610,3 +612,32 @@ def test_close_during_progress_stops_reads_before_resume(monkeypatch):
     monkeypatch.setattr(history, "covering_scenes", scenes)
     monkeypatch.setattr(api, "HISTORY_PROGRESS_SECONDS", 0.01)
     asyncio.run(check())
+
+
+def test_twenty_quarter_download_cycles(monkeypatch):
+    left, _, _, top = history.study_grid(history.WaterSeries(**args))[3]
+
+    def scenes(reads, bbox, start, end, epsg):
+        options = []
+        for day in (1, 15):
+            item = tile(start.replace(day=day), left, str(day))
+            item["assets"]["green"]["proj:transform"][-1] = top
+            options.append(item)
+        return options
+
+    def read(reads, scene, name, epsg, extent, *, resolution):
+        a, b, c, d = extent
+        return np.full(((d - b) // resolution, (c - a) // resolution),
+                       9 if name == "scl" and scene["id"] == "15" else {"scl": 6, "nir": 1, "green": 2}[name], dtype="float32")
+
+    monkeypatch.setattr(history, "covering_scenes", scenes)
+    monkeypatch.setattr(history, "read_band", read)
+    monkeypatch.setattr(preflight, "API_KEY", None)
+    frames = events(first_year=2020, last_year=2024)
+    assert frames[-1]["type"] == "complete"
+    completed = [(f["year"], f["quarter"]) for f in frames if f.get("quarter_complete")]
+    assert completed == [(year, q) for year in range(2020, 2025) for q in range(1, 5)]
+    for year, q in completed:
+        steps = [f for f in frames if (f.get("year"), f.get("quarter")) == (year, q) and f.get("candidate")]
+        assert {f["candidate"] for f in steps} == {1, 2}
+        assert all(f["candidates"] == 2 for f in steps)

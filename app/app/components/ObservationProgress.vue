@@ -27,7 +27,8 @@ const step = computed(() => stages.value.indexOf(phase))
       </span>
       <div class="min-w-0 flex-1">
         {{ label }}
-        <div v-if="i === step && phase === observationStages.downloading" class="mt-1 mb-2">
+        <slot v-if="label === observationStages.downloading" name="downloads" />
+        <div v-if="!$slots.downloads && i === step && phase === observationStages.downloading" class="mt-1 mb-2">
           <template v-if="imagery">
             <div class="h-1.5 overflow-hidden rounded-full bg-white/15" role="progressbar"
               aria-label="Uncompressed imagery loaded" :aria-valuenow="imagery.ready" :aria-valuemax="imagery.total"

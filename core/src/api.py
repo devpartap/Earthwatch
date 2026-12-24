@@ -245,9 +245,10 @@ async def history_updates(job):
     def progress(phase, downloaded, **details):
         nonlocal latest
         stage, year, quarter = job.activity
-        tile = details.pop("tile", latest.get("tile")) if stage == "imagery" else None
-        latest = dict(stage=stage, year=year, quarter=quarter, phase=phase,
-                      day=job.screening_day, tile=tile, **details)
+        if job.screening:
+            details.setdefault("tile", latest.get("tile", 1))
+            details.update(job.screening)
+        latest = dict(stage=stage, year=year, quarter=quarter, phase=phase, **details)
         loop.call_soon_threadsafe(messages.put_nowait, latest)
 
     job.reads.progress = progress

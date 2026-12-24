@@ -28,6 +28,7 @@ type Activity = {
   type: 'progress', stage: 'search' | 'imagery' | 'report', year: number | null, quarter: number | null, elapsed_seconds: number
   phase?: keyof typeof observationStages, day?: string | null, tile?: number | null
   imagery_bytes?: number, imagery_total_bytes?: number | null
+  candidate?: number, candidates?: number, tiles?: number, quarter_complete?: boolean
 }
 type Frame = { downloaded_bytes?: number } & (Result | { type: 'started', rows: Row[], token: string, total: number, epsg: number, resolution?: number }
   | Activity
@@ -48,11 +49,27 @@ const phase = computed(() => {
   if (event?.phase) return observationStages[event.phase]
   return event?.stage === 'imagery' ? observationStages.downloading : observationStages.metadata
 })
-const imagery = computed(() => {
-  const event = activity.value
-  if (event?.imagery_total_bytes && event.imagery_bytes != null)
-    return { ready: event.imagery_bytes, total: event.imagery_total_bytes }
-})
+// Paired searches alternate between years before either quarter is recorded.
+const downloads = ref<Record<string, { fraction: number, size: string }>>({})
+function trackDownload(event: Activity) {
+  if (event.stage !== 'imagery') {
+    downloads.value = {}
+    return
+  }
+  const key = event.year + ' Q' + event.quarter
+  if (event.quarter_complete) {
+    downloads.value[key] = { fraction: 1, size: 'Screened' }
+    return
+  }
+  if (!event.tile) return
+  const ready = event.imagery_bytes ?? 0
+  const total = event.imagery_total_bytes
+  const tileFraction = total ? ready / total : 0
+  const dateFraction = (event.tile - 1 + tileFraction) / (event.tiles ?? event.tile)
+  const fraction = ((event.candidate ?? 1) - 1 + dateFraction) / (event.candidates ?? 1)
+  const size = total ? `Tile · ${(ready / 1e6).toFixed(2)} / ${(total / 1e6).toFixed(2)} MB` : 'Checking quality'
+  downloads.value[key] = { fraction, size }
+}
 const retryable = ref(true)
 let resume: string | undefined
 let controller: AbortController | undefined
@@ -128,6 +145,7 @@ async function run() {
   controller = new AbortController()
   const { signal } = controller
   activity.value = undefined
+  downloads.value = {}
   running.value = true
   message.value = ''
   try {
@@ -147,6 +165,7 @@ async function run() {
         rows.value = event.rows
       } else if (event.type === 'progress') {
         activity.value = event
+        trackDownload(event)
       } else if (event.type === 'quarter') {
         rows.value.push(event.row)
         activity.value = undefined
@@ -199,7 +218,20 @@ onBeforeUnmount(() => controller?.abort())
       {{ periodLabel(years) }} · {{ indices }}
     </template>
     <p class="bubble">{{ currentQuestion }}</p>
-    <ObservationProgress v-if="running" :phase="phase" :imagery="imagery" :quarters="{ done: rows.length, total: years.quarters }">
+    <ObservationProgress v-if="running" :phase="phase" :quarters="{ done: rows.length, total: years.quarters }">
+      <template #downloads>
+        <div v-for="(bar, key) in downloads" :key="key" class="mt-1 mb-2">
+          <div role="progressbar" :aria-label="key + ' imagery'" :aria-valuenow="Math.round(bar.fraction * 100)"
+            class="h-1.5 overflow-hidden rounded-full bg-white/15">
+            <div class="h-full origin-left rounded-full bg-teal-200 motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-linear"
+              :style="{ transform: 'scaleX(' + bar.fraction + ')' }" />
+          </div>
+          <div class="mt-1 flex flex-wrap justify-between gap-x-2 text-xs font-normal text-[#bfc5c9] tabular-nums">
+            <span>{{ key }}</span>
+            <span>{{ bar.size }}</span>
+          </div>
+        </div>
+      </template>
       <div class="flex justify-between items-center gap-2 mb-3">
         <div role="status">
           {{ rows.length }}/{{ years.quarters }} quarters
