@@ -71,7 +71,12 @@ function submit() {
     <header class="absolute">
       <button class="btn btn-ghost brand" aria-label="EarthWatch home" @click="reset">EarthWatch</button>
     </header>
-    <button v-if="hasHistory" class="history-link absolute cursor-pointer py-2 text-sm font-medium hover:underline" @click="navigateTo('/history')">History</button>
+    <button v-if="hasHistory" class="history-link absolute cursor-pointer rounded-full p-2 hover:bg-white/15"
+      aria-label="History" title="History" @click="navigateTo('/history')">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 11a9 9 0 1 1 2.6 7.4M3 5v6h6M12 7v5l3 2" />
+      </svg>
+    </button>
     <p v-if="notice" role="alert" class="absolute top-20 left-1/2 -translate-x-1/2 rounded-xl bg-black/90 px-3 py-2 text-sm text-amber-200">{{ notice }}</p>
     <h1 class="hero-title absolute">Explore Earth<br>by satellite.</h1>
     <section class="composer absolute">
@@ -124,7 +129,7 @@ function submit() {
 
 <style scoped>
 .history-link { right: var(--edge); top: 5%; }
-.active .history-link { left: calc(var(--edge) + max(205px, 17vw)); right: auto; top: calc(5.5% - 9px); text-shadow: 0 1px 4px black, 0 0 8px black; }
+.active .history-link { left: calc(var(--edge) + max(205px, 17vw)); right: auto; top: calc(5.5% - 9px); filter: drop-shadow(0 1px 4px black); }
 @media (max-width: 700px) {
   .history-link { top: 3%; }
   .active .history-link { top: calc(4% - 8px); }
